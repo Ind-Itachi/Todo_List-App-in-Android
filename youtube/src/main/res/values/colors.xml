@@ -1,8 +1,17 @@
 <resources>
-    <color name="background">#FF0F0F0F</color>
-    <color name="accent">#FFFF0000</color>
+    <!-- Cinematic dark saffron: four colours. -->
+    <color name="night_ink">#FF0C0907</color>
+    <color name="smoked_umber">#FF1E1610</color>
+    <color name="deep_saffron">#FFFF9933</color>
+    <color name="temple_ivory">#FFF4E8D4</color>
+
+    <!-- Roles -->
+    <color name="background">@color/night_ink</color>
+    <color name="surface">@color/smoked_umber</color>
+    <color name="accent">@color/deep_saffron</color>
+    <color name="text_primary">@color/temple_ivory</color>
+    <!-- Ivory at 66% -->
+    <color name="text_secondary">#A8F4E8D4</color>
+    <!-- Launcher icon background (the logo artwork is red on white). -->
     <color name="icon_background">#FFFFFFFF</color>
-    <color name="surface">#FF272727</color>
-    <color name="text_primary">#FFF1F1F1</color>
-    <color name="text_secondary">#FFAAAAAA</color>
 </resources>

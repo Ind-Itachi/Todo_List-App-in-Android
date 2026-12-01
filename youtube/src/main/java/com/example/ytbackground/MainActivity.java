@@ -81,6 +81,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             + "&uilel=3&passive=true&hl=en&continue="
             + Uri.encode("https://www.youtube.com/signin?action_handle_signin=true&app=m&hl=en&next="
             + Uri.encode("https://m.youtube.com/feed/channels"));
+    /** YouTube's own Home tab: the app's main screen when signed in. */
+    private static final String YOUTUBE_HOME = "https://m.youtube.com/";
     /** A light YouTube page to run the subscription reader in. */
     private static final String SYNC_PAGE_URL = "https://m.youtube.com/feed/channels";
     private static final long AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000L;
@@ -131,8 +133,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         applySystemBarInsets();
         // Ad blocker first (it sets up the data hooks the channel filter uses),
         // so everything is in place before YouTube's own scripts run.
-        injectScript = readAsset("adblock.js") + "\n" + readAsset("channel_filter.js")
-                + "\n" + readAsset("background_play.js") + "\n" + readAsset("subscriptions.js");
+        injectScript = readAsset("theme.js") + "\n" + readAsset("adblock.js")
+                + "\n" + readAsset("channel_filter.js") + "\n" + readAsset("background_play.js")
+                + "\n" + readAsset("subscriptions.js");
         setupWebView();
         PlaybackService.setController(this);
 
@@ -150,6 +153,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                     if (!home.onBack()) moveTaskToBack(true);
                 } else if (webView.canGoBack()) {
                     webView.goBack();
+                } else if (isSignedIn()) {
+                    // On YouTube's Home tab: leave the app running (and any video playing).
+                    moveTaskToBack(true);
                 } else {
                     showHome();
                 }
@@ -161,6 +167,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         String url = urlFromIntent(getIntent());
         if (url != null) openUrl(url);
         else showHome();
+        updateChrome();
 
         // Pick up channels subscribed to since last time.
         if (isSignedIn()) syncSubscriptions();
@@ -175,9 +182,30 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
 
     // ------------------------------------------------------------------ home <-> player
 
+    /**
+     * Signed in: YouTube's own Home tab (filtered to subscriptions).
+     * Not signed in: the app's screen (sign-in card / imported channel grid).
+     */
     private void showHome() {
         if (customView != null) exitFullscreen();
-        home.show();
+        updateChrome();
+        if (isSignedIn()) {
+            home.hide();
+            String current = webView.getUrl();
+            if (current == null || !current.split("[?#]")[0].matches("https://(m|www)\\.youtube\\.com/?")) {
+                PlaybackService.stop();
+                clearHistoryOnLoad = true;
+                requestedUrl = YOUTUBE_HOME;
+                webView.loadUrl(YOUTUBE_HOME);
+            }
+        } else {
+            home.show();
+        }
+    }
+
+    /** The app's own top bar is only needed when not using YouTube's interface. */
+    private void updateChrome() {
+        findViewById(R.id.topBar).setVisibility(isSignedIn() ? View.GONE : View.VISIBLE);
     }
 
     private void showBrowser() {
@@ -226,7 +254,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private void checkSignInFinished(@Nullable String url) {
         if (!signInInProgress || url == null || !isYouTubeUrl(url) || !isSignedIn()) return;
         signInInProgress = false;
-        showHome();
+        showHome(); // YouTube's Home tab
         syncSubscriptions();
     }
 
@@ -270,6 +298,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         pendingSync = false;
         home.setSyncing(false);
         home.setStatus(error);
+        if (error != null && !home.isVisible() && ChannelStore.getAll(this).isEmpty()) {
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+        }
     }
 
     private void onSubscriptionsLoaded(String json) {
@@ -284,8 +315,16 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             finishSync(getString(R.string.sync_failed));
             return;
         }
+        String before = ChannelStore.allowedIdsJson(this);
         ChannelStore.setAll(this, list);
         finishSync(list.isEmpty() ? getString(R.string.no_subscriptions) : null);
+        // New or changed subscriptions: redraw the feed so it is filtered with the new list
+        // (but never interrupt a video that is playing).
+        String current = webView.getUrl();
+        if (!before.equals(ChannelStore.allowedIdsJson(this)) && current != null && isYouTubeUrl(current)
+                && !current.contains("/watch") && !current.contains("/shorts/") && !nowPlaying) {
+            webView.reload();
+        }
     }
 
     @Override
@@ -303,7 +342,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         nowTitle = "";
         home.setNowPlaying("", false);
         home.setStatus(null);
-        showHome();
+        updateChrome();
+        home.show();
     }
 
     @Override
@@ -419,6 +459,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         }
 
+        webView.setBackgroundColor(ContextCompat.getColor(this, R.color.night_ink));
         webView.addJavascriptInterface(new JsBridge(), "YTBridge");
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -514,7 +555,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private boolean handleNavigation(Uri uri) {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         if (scheme.equals("http") || scheme.equals("https")) {
-            if (isYouTubeHome(uri)) {
+            if (isYouTubeHome(uri) && !isSignedIn()) {
                 // YouTube's own recommendations page -> the app's channel list.
                 showHome();
                 checkSignInFinished(uri.toString());
@@ -719,10 +760,16 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             return ChannelStore.allowedIdsJson(getApplicationContext());
         }
 
-        /** YouTube's home page or the block screen's "Go to my channels" button. */
+        /** The block screen's "Go to Home" button, or YouTube's home page when not signed in. */
         @JavascriptInterface
         public void goHome() {
             runOnUiThread(MainActivity.this::showHome);
+        }
+
+        /** True when not signed in: YouTube's home / search are replaced by the app's screens. */
+        @JavascriptInterface
+        public boolean useNativeHome() {
+            return !isSignedIn();
         }
 
         /** Searches typed into YouTube's own search box go to "search my channels". */

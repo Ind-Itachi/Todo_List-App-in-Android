@@ -3,7 +3,7 @@
     android:height="18dp"
     android:viewportWidth="24"
     android:viewportHeight="24"
-    android:tint="#FFFF0000">
+    android:tint="#FFFF9933">
     <path
         android:fillColor="#FFFFFFFF"
         android:pathData="M8,5v14l11,-7z" />

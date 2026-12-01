@@ -301,6 +301,7 @@ public class PlaybackService extends Service {
     private Notification buildNotification() {
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
+                .setColor(ContextCompat.getColor(this, R.color.deep_saffron))
                 .setContentTitle(displayTitle())
                 .setContentText(getString(playing ? R.string.status_playing : R.string.status_paused))
                 .setContentIntent(openAppIntent())

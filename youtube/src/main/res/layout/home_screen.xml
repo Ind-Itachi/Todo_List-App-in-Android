@@ -3,7 +3,7 @@
     android:id="@+id/homePane"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background"
+    android:background="@drawable/cinematic_bg"
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical">
@@ -165,7 +165,7 @@
                     android:paddingStart="24dp"
                     android:paddingEnd="24dp"
                     android:text="@string/sign_in"
-                    android:textColor="#FFFFFFFF"
+                    android:textColor="@color/night_ink"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -201,7 +201,7 @@
             android:id="@+id/resultsPane"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/background"
+            android:background="@drawable/cinematic_bg"
             android:orientation="vertical"
             android:visibility="gone">
 

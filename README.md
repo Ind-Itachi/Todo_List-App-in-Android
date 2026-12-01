@@ -13,13 +13,14 @@ video playing when the app is minimised or the phone is locked.
 3. Run it on a phone (Android 7.0+). Allow notifications when asked.
 
 ## Features
-- **Only your subscriptions**: sign in to YouTube in the app and it shows only channels you are
-  subscribed to: nothing else. Videos, Shorts, playlists and recommendations from any other channel
-  are removed everywhere (feeds, search, "up next", end screens), and opening another channel's
-  video or page shows a "Not in your subscriptions" screen.
-- **Channel grid + Latest videos**: the home screen shows your subscribed channels; **Latest videos**
-  opens the newest uploads from them. The list is re-read every time you open the app (and at most
-  every 30 minutes), so newly subscribed channels appear automatically. Tap refresh to update now.
+- **YouTube's own interface, subscriptions only**: once signed in, the app opens YouTube's Home,
+  Shorts, Subscriptions and You tabs, but everything is filtered to channels you are subscribed
+  to: nothing else. The Home feed keeps only suggestions from your subscriptions; Shorts plays
+  only Shorts from your subscriptions (others are skipped). Search results, "up next" and end
+  screens are filtered the same way, and opening another channel's video or page shows a
+  "Not in your subscriptions" screen. The subscription list is re-read every time you open the app.
+- **Cinematic dark saffron theme**: four colours, used in the app and on YouTube's pages:
+  night ink `#0C0907`, smoked umber `#1E1610`, deep saffron `#FF9933`, temple ivory `#F4E8D4`.
 - **Can't sign in?** Google sometimes blocks sign-in inside apps. Use *Import your subscriptions file*:
   export *YouTube → subscriptions* from takeout.google.com, unzip it and pick `subscriptions.csv`.
 - **Search my channels**: the search box searches inside each of your channels only.
@@ -40,7 +41,8 @@ video playing when the app is minimised or the phone is locked.
 | `MainActivity` | Never calls `webView.onPause()` / `pauseTimers()`; keeps the renderer at high priority. |
 | `assets/background_play.js` | Makes `document.hidden` always `false`, blocks `visibilitychange`, and resumes the video if something pauses it while the app is in the background. Reports state to the app. |
 | `HomeScreen`, `ChannelStore`, `YouTubeScraper`, `TakeoutImport` | The channel grid, saved subscription list, per-channel search and the Takeout file import. |
-| `assets/subscriptions.js` | Reads the signed-in user's subscriptions with YouTube's own web API. |
+| `assets/subscriptions.js` | Reads the signed-in user's subscriptions (and recent subscription Shorts) with YouTube's own web API. |
+| `assets/theme.js` | Cinematic dark saffron colours for YouTube's pages. |
 | `assets/channel_filter.js` | Removes other channels' videos from YouTube's data and blocks their pages / videos. |
 | `assets/adblock.js` + `isAdRequest()` | Strip ad data from YouTube's responses, skip leftover ads, hide ad elements, and block ad servers. |
 | `PlaybackService` | Foreground service (`mediaPlayback`) with a wake lock + Wi-Fi lock, media session, notification and audio focus. |

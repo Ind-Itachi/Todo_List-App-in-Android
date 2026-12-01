@@ -147,5 +147,51 @@
     }
   }
 
-  window.__ytSubs = { sync: function () { sync(); return true; } };
+  // ---- Shorts from subscribed channels --------------------------------------
+  // Reads the Subscriptions feed (which YouTube limits to subscribed channels) and
+  // records its Shorts, so the Shorts tab can play only those (channel_filter.js).
+  function shortIds(o, out, tokens, depth) {
+    if (!o || typeof o !== 'object' || depth > 80) return;
+    if (Array.isArray(o)) {
+      for (var i = 0; i < o.length; i++) shortIds(o[i], out, tokens, depth + 1);
+      return;
+    }
+    if (o.reelWatchEndpoint && typeof o.reelWatchEndpoint.videoId === 'string') out.push(o.reelWatchEndpoint.videoId);
+    if (o.continuationCommand && o.continuationCommand.token) tokens.push(o.continuationCommand.token);
+    for (var k in o) {
+      if (Object.prototype.hasOwnProperty.call(o, k) && o[k] && typeof o[k] === 'object') shortIds(o[k], out, tokens, depth + 1);
+    }
+  }
+
+  var SHORTS_AT = '__ytSubShortsAt';
+  async function loadShorts(force) {
+    try {
+      if (!window.__ytShorts || !sapisid() || cfg('LOGGED_IN') === false) return;
+      var last = Number(sessionStorage.getItem(SHORTS_AT) || 0);
+      if (!force && Date.now() - last < 10 * 60 * 1000) return;
+      sessionStorage.setItem(SHORTS_AT, String(Date.now()));
+      var ids = [], tokens = [];
+      shortIds(await call('browse', { browseId: 'FEsubscriptions' }), ids, tokens, 0);
+      for (var page = 0; page < 2 && tokens.length; page++) {
+        var token = tokens[0];
+        tokens = [];
+        shortIds(await call('browse', { continuation: token }), ids, tokens, 0);
+      }
+      window.__ytShorts.add(ids);
+    } catch (e) {}
+  }
+
+  function whenReady(fn) {
+    var tries = 0;
+    (function wait() {
+      if (cfg('INNERTUBE_CONTEXT') || tries++ > 40) fn();
+      else setTimeout(wait, 250);
+    })();
+  }
+  whenReady(function () { loadShorts(false); });
+
+  window.__ytSubs = {
+    sync: function () { sync(); loadShorts(true); return true; },
+    loadShorts: loadShorts
+  };
 })();

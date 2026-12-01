@@ -1,9 +1,21 @@
 <resources>
-    <style name="Theme.YTBackground" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/accent</item>
-        <item name="colorAccent">@color/accent</item>
-        <item name="android:windowBackground">@color/background</item>
-        <item name="android:statusBarColor">@color/background</item>
-        <item name="android:navigationBarColor">@color/background</item>
+    <!-- Always dark, so YouTube's pages (prefers-color-scheme) and dialogs match. -->
+    <style name="Theme.YTBackground" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">@color/smoked_umber</item>
+        <item name="colorPrimaryDark">@color/night_ink</item>
+        <item name="colorAccent">@color/deep_saffron</item>
+        <item name="android:windowBackground">@color/night_ink</item>
+        <item name="android:statusBarColor">@color/night_ink</item>
+        <item name="android:navigationBarColor">@color/night_ink</item>
+        <item name="android:textColorPrimary">@color/temple_ivory</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="alertDialogTheme">@style/Theme.YTBackground.Dialog</item>
+    </style>
+
+    <style name="Theme.YTBackground.Dialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="colorAccent">@color/deep_saffron</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:textColorPrimary">@color/temple_ivory</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
     </style>
 </resources>

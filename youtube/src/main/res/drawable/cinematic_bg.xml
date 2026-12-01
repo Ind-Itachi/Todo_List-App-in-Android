@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Night-ink background with a soft saffron glow at the top, like stage light. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="@color/night_ink"
+                android:centerY="0.35"
+                android:endColor="@color/night_ink"
+                android:startColor="@color/smoked_umber" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0"
+                android:endColor="#00FF9933"
+                android:gradientRadius="420dp"
+                android:startColor="#29FF9933"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>
