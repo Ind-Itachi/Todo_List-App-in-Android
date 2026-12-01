@@ -5,27 +5,72 @@
     android:layout_height="match_parent"
     android:background="@color/background">
 
-    <!-- Normal browsing area; padded for the status / navigation bars. -->
+    <!-- Padded for the status / navigation bars. -->
     <FrameLayout
         android:id="@+id/content"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <com.example.ytbackground.BackgroundWebView
-            android:id="@+id/webView"
+        <!-- YouTube page (channel, video, search inside a channel). -->
+        <LinearLayout
+            android:id="@+id/browserPane"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:orientation="vertical">
 
-        <ProgressBar
-            android:id="@+id/progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="3dp"
-            android:layout_gravity="top"
-            android:indeterminate="false"
-            android:max="100"
-            android:progressTint="@color/accent"
-            android:visibility="gone" />
+            <LinearLayout
+                android:id="@+id/topBar"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@color/background"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/homeButton"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/my_channels"
+                    android:src="@drawable/ic_home" />
+
+                <TextView
+                    android:id="@+id/homeLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:paddingEnd="16dp"
+                    android:text="@string/my_channels"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <com.example.ytbackground.BackgroundWebView
+                    android:id="@+id/webView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <ProgressBar
+                    android:id="@+id/progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="3dp"
+                    android:layout_gravity="top"
+                    android:indeterminate="false"
+                    android:max="100"
+                    android:progressTint="@color/accent"
+                    android:visibility="gone" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <!-- The app's home screen: the user's channels. Drawn over the YouTube page. -->
+        <include layout="@layout/home_screen" />
     </FrameLayout>
 
     <!-- Holds the video when YouTube goes full screen. -->

@@ -59,13 +59,23 @@
   }
   window.__ytAdblockPrune = function (o) { return prune(o, 0); };
 
+  // Other scripts (channel_filter.js) register here to see / edit YouTube's data too.
+  var hooks = window.__ytDataHooks = window.__ytDataHooks || [];
+  var DATA_HINT = /"(videoId|browseId|channelId)"/;
+  function runHooks(o) {
+    for (var i = 0; i < hooks.length; i++) {
+      try { hooks[i](o); } catch (e) {}
+    }
+  }
+
   // JSON.parse — covers fetch().text() + parse, XHR and inline JSON.parse('...')
   var origParse = JSON.parse;
   JSON.parse = function (text, reviver) {
     var result = origParse.apply(this, arguments);
     try {
-      if (result && typeof result === 'object' && typeof text === 'string' && AD_HINT.test(text)) {
-        prune(result, 0);
+      if (result && typeof result === 'object' && typeof text === 'string') {
+        if (AD_HINT.test(text)) prune(result, 0);
+        if (hooks.length && DATA_HINT.test(text)) runHooks(result);
       }
     } catch (e) {}
     return result;
@@ -87,6 +97,7 @@
         get: function () { return value; },
         set: function (v) {
           try { prune(v, 0); } catch (e) {}
+          runHooks(v);
           value = v;
         }
       });

@@ -50,9 +50,8 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class MainActivity extends AppCompatActivity implements PlayerController {
+public class MainActivity extends AppCompatActivity implements PlayerController, HomeScreen.Host {
 
-    private static final String HOME_URL = "https://m.youtube.com/";
     private static final Pattern URL_PATTERN = Pattern.compile("https?://\\S+");
     /** Ad / ad-tracking servers. Requests to these (and their subdomains) are refused. */
     private static final String[] AD_HOSTS = {
@@ -78,6 +77,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
     private WebChromeClient.CustomViewCallback customViewCallback;
     private String injectScript = "";
     private boolean documentStartScriptInstalled;
+    private HomeScreen home;
+    /** Clear the WebView's back history once the next page has loaded (fresh start from home). */
+    private boolean clearHistoryOnLoad;
+    private String nowTitle = "";
+    private boolean nowPlaying;
 
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> { });
@@ -93,21 +97,29 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
         fullscreenContainer = findViewById(R.id.fullscreenContainer);
 
         applySystemBarInsets();
-        // Ad blocker first, so it is in place before YouTube's scripts run.
-        injectScript = readAsset("adblock.js") + "\n" + readAsset("background_play.js");
+        // Ad blocker first (it sets up the data hooks the channel filter uses),
+        // so everything is in place before YouTube's own scripts run.
+        injectScript = readAsset("adblock.js") + "\n" + readAsset("channel_filter.js")
+                + "\n" + readAsset("background_play.js");
         setupWebView();
         PlaybackService.setController(this);
+
+        home = new HomeScreen(this, findViewById(R.id.root), this);
+        findViewById(R.id.homeButton).setOnClickListener(v -> showHome());
+        findViewById(R.id.homeLabel).setOnClickListener(v -> showHome());
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
                 if (customView != null) {
                     exitFullscreen();
+                } else if (home.isVisible()) {
+                    // Keep the app (and any video) alive instead of closing it.
+                    if (!home.onBack()) moveTaskToBack(true);
                 } else if (webView.canGoBack()) {
                     webView.goBack();
                 } else {
-                    // Keep the app (and the video) alive instead of closing it.
-                    moveTaskToBack(true);
+                    showHome();
                 }
             }
         });
@@ -115,14 +127,49 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
         askForNotificationPermission();
 
         String url = urlFromIntent(getIntent());
-        webView.loadUrl(url != null ? url : HOME_URL);
+        if (url != null) openUrl(url);
+        else showHome();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String url = urlFromIntent(intent);
-        if (url != null) webView.loadUrl(url);
+        if (url != null) openUrl(url);
+    }
+
+    // ------------------------------------------------------------------ home <-> player
+
+    private void showHome() {
+        if (customView != null) exitFullscreen();
+        home.show();
+    }
+
+    private void showBrowser() {
+        home.hide();
+    }
+
+    @Override
+    public void openUrl(String url) {
+        // A new page replaces whatever video was loaded.
+        PlaybackService.stop();
+        nowTitle = "";
+        nowPlaying = false;
+        home.setNowPlaying("", false);
+        clearHistoryOnLoad = true;
+        webView.loadUrl(url);
+        showBrowser();
+    }
+
+    @Override
+    public void showPlayer() {
+        showBrowser();
+    }
+
+    @Override
+    public void togglePlayback() {
+        if (nowPlaying) pause();
+        else play();
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -155,6 +202,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
     protected void onDestroy() {
         PlaybackService.setController(null);
         PlaybackService.stop();
+        if (home != null) home.destroy();
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();
@@ -220,6 +268,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (clearHistoryOnLoad && url != null && url.startsWith("http")) {
+                    // Back from this page returns to the home screen, not to older pages.
+                    view.clearHistory();
+                    clearHistoryOnLoad = false;
+                }
                 injectScript(); // no-op if already injected
                 CookieManager.getInstance().flush();
             }
@@ -273,6 +326,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
     private boolean handleNavigation(Uri uri) {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         if (scheme.equals("http") || scheme.equals("https")) {
+            if (isYouTubeHome(uri)) {
+                // YouTube's own recommendations page -> the app's channel list.
+                showHome();
+                return true;
+            }
             if (isInternalHost(uri.getHost())) return false;
             openExternally(uri);
             return true;
@@ -310,6 +368,14 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
             }
         }
         return false;
+    }
+
+    private static boolean isYouTubeHome(Uri uri) {
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        return (host.equals("youtube.com") || host.endsWith(".youtube.com"))
+                && (path.isEmpty() || path.equals("/") || path.equals("/feed/trending")
+                || path.equals("/feed/explore"));
     }
 
     private static boolean isInternalHost(@Nullable String host) {
@@ -448,9 +514,43 @@ public class MainActivity extends AppCompatActivity implements PlayerController 
                             String title, String videoId) {
             final long pos = (long) (positionSec * 1000);
             final long dur = (long) (durationSec * 1000);
-            runOnUiThread(() -> PlaybackService.onPlayerState(
-                    getApplicationContext(), playing, pos, dur,
-                    title == null ? "" : title, videoId == null ? "" : videoId));
+            final String t = title == null ? "" : title;
+            runOnUiThread(() -> {
+                PlaybackService.onPlayerState(getApplicationContext(), playing, pos, dur,
+                        t, videoId == null ? "" : videoId);
+                nowTitle = t;
+                nowPlaying = playing;
+                home.setNowPlaying(nowTitle, nowPlaying);
+            });
+        }
+
+        /** IDs of the channels the user allows, as a JSON array (read by channel_filter.js). */
+        @JavascriptInterface
+        public String allowedChannelIds() {
+            return ChannelStore.allowedIdsJson(getApplicationContext());
+        }
+
+        /** YouTube's home page or the block screen's "Go to my channels" button. */
+        @JavascriptInterface
+        public void goHome() {
+            runOnUiThread(MainActivity.this::showHome);
+        }
+
+        /** Searches typed into YouTube's own search box go to "search my channels". */
+        @JavascriptInterface
+        public void searchMyChannels(String query) {
+            if (query == null) return;
+            runOnUiThread(() -> {
+                showHome();
+                home.search(query);
+            });
+        }
+
+        /** "Add this channel to my list" on the block screen. */
+        @JavascriptInterface
+        public void addChannel(String channelId) {
+            if (channelId == null) return;
+            runOnUiThread(() -> home.addChannelById(channelId, () -> webView.reload()));
         }
 
         /** False while a phone/VoIP call is ringing or active, so we never resume over a call. */
