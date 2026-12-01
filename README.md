@@ -13,12 +13,15 @@ video playing when the app is minimised or the phone is locked.
 3. Run it on a phone (Android 7.0+). Allow notifications when asked.
 
 ## Features
-- **Only your channels**: the home screen is a grid of the channels you chose. Videos, Shorts,
-  playlists and recommendations from any other channel are removed everywhere (feeds, search,
-  "up next", end screens). Opening another channel's video or page shows a
-  "This channel isn't in your list" screen, with a button to add that channel.
-- **Add a channel**: tap **+ Add channel** and paste a channel link, @handle or any video link
-  from the channel, or type the channel's name and pick it from the list. Long-press a tile to remove it.
+- **Only your subscriptions**: sign in to YouTube in the app and it shows only channels you are
+  subscribed to: nothing else. Videos, Shorts, playlists and recommendations from any other channel
+  are removed everywhere (feeds, search, "up next", end screens), and opening another channel's
+  video or page shows a "Not in your subscriptions" screen.
+- **Channel grid + Latest videos**: the home screen shows your subscribed channels; **Latest videos**
+  opens the newest uploads from them. The list is re-read every time you open the app (and at most
+  every 30 minutes), so newly subscribed channels appear automatically. Tap refresh to update now.
+- **Can't sign in?** Google sometimes blocks sign-in inside apps. Use *Import your subscriptions file*:
+  export *YouTube → subscriptions* from takeout.google.com, unzip it and pick `subscriptions.csv`.
 - **Search my channels**: the search box searches inside each of your channels only.
 - Channel pages and videos use the YouTube mobile site (`m.youtube.com`) inside the app.
 - **Background playback**: press Home or lock the screen and the video keeps playing.
@@ -36,7 +39,8 @@ video playing when the app is minimised or the phone is locked.
 | `BackgroundWebView` | Always reports itself as visible, so Chromium never suspends the page. |
 | `MainActivity` | Never calls `webView.onPause()` / `pauseTimers()`; keeps the renderer at high priority. |
 | `assets/background_play.js` | Makes `document.hidden` always `false`, blocks `visibilitychange`, and resumes the video if something pauses it while the app is in the background. Reports state to the app. |
-| `HomeScreen`, `ChannelStore`, `YouTubeScraper` | The channel grid, saved channel list, channel lookup and per-channel search. |
+| `HomeScreen`, `ChannelStore`, `YouTubeScraper`, `TakeoutImport` | The channel grid, saved subscription list, per-channel search and the Takeout file import. |
+| `assets/subscriptions.js` | Reads the signed-in user's subscriptions with YouTube's own web API. |
 | `assets/channel_filter.js` | Removes other channels' videos from YouTube's data and blocks their pages / videos. |
 | `assets/adblock.js` + `isAdRequest()` | Strip ad data from YouTube's responses, skip leftover ads, hide ad elements, and block ad servers. |
 | `PlaybackService` | Foreground service (`mediaPlayback`) with a wake lock + Wi-Fi lock, media session, notification and audio focus. |

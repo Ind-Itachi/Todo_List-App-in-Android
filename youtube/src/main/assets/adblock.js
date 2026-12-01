@@ -70,6 +70,7 @@
 
   // JSON.parse — covers fetch().text() + parse, XHR and inline JSON.parse('...')
   var origParse = JSON.parse;
+  window.__ytRawParse = origParse; // unfiltered parser, used to read the subscription list
   JSON.parse = function (text, reviver) {
     var result = origParse.apply(this, arguments);
     try {

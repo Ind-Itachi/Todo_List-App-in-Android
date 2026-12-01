@@ -4,9 +4,10 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
+import android.text.format.DateUtils;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -14,29 +15,30 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageButton;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** The app's home screen: the grid of allowed channels, search, add / remove channels. */
+/** The app's home screen: the user's subscribed channels, search, sign in / out. */
 final class HomeScreen {
 
     interface Host {
@@ -47,7 +49,21 @@ final class HomeScreen {
         void showPlayer();
 
         void togglePlayback();
+
+        boolean isSignedIn();
+
+        void signIn();
+
+        void signOut();
+
+        /** Re-read the user's subscriptions from YouTube. */
+        void syncSubscriptions();
+
+        /** Let the user pick a Google Takeout subscriptions.csv file. */
+        void importSubscriptionsFile();
     }
+
+    private static final String LATEST_URL = "https://m.youtube.com/feed/subscriptions";
 
     private final Activity activity;
     private final Host host;
@@ -56,7 +72,11 @@ final class HomeScreen {
 
     private final View pane;
     private final EditText searchBox;
-    private final TextView hint;
+    private final View latestButton;
+    private final View statusRow;
+    private final ProgressBar syncProgress;
+    private final TextView statusText;
+    private final View signInCard;
     private final GridView grid;
     private final View resultsPane;
     private final TextView resultsTitle;
@@ -69,15 +89,22 @@ final class HomeScreen {
 
     private final ChannelGridAdapter gridAdapter = new ChannelGridAdapter();
     private final VideoListAdapter resultsAdapter;
+    private final Set<String> avatarLookups = new HashSet<>();
     private List<Channel> channels = new ArrayList<>();
     private int searchGeneration;
+    private boolean syncing;
+    @Nullable private String status;
 
     HomeScreen(Activity activity, View root, Host host) {
         this.activity = activity;
         this.host = host;
         pane = root.findViewById(R.id.homePane);
         searchBox = root.findViewById(R.id.searchBox);
-        hint = root.findViewById(R.id.homeHint);
+        latestButton = root.findViewById(R.id.latestButton);
+        statusRow = root.findViewById(R.id.statusRow);
+        syncProgress = root.findViewById(R.id.syncProgress);
+        statusText = root.findViewById(R.id.statusText);
+        signInCard = root.findViewById(R.id.signInCard);
         grid = root.findViewById(R.id.channelGrid);
         resultsPane = root.findViewById(R.id.resultsPane);
         resultsTitle = root.findViewById(R.id.resultsTitle);
@@ -90,18 +117,8 @@ final class HomeScreen {
         resultsAdapter = new VideoListAdapter(activity);
 
         grid.setAdapter(gridAdapter);
-        grid.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= channels.size()) {
-                showAddDialog();
-            } else {
-                host.openUrl(channels.get(position).videosUrl());
-            }
-        });
-        grid.setOnItemLongClickListener((parent, view, position, id) -> {
-            if (position >= channels.size()) return false;
-            confirmRemove(channels.get(position));
-            return true;
-        });
+        grid.setOnItemClickListener((parent, view, position, id) ->
+                host.openUrl(channels.get(position).videosUrl()));
 
         searchBox.setOnEditorActionListener((v, actionId, event) -> {
             boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
@@ -117,6 +134,15 @@ final class HomeScreen {
         resultsList.setOnItemClickListener((parent, view, position, id) ->
                 host.openUrl(resultsAdapter.getItem(position).watchUrl()));
         root.findViewById(R.id.resultsBack).setOnClickListener(v -> closeResults());
+
+        latestButton.setOnClickListener(v -> host.openUrl(LATEST_URL));
+        root.findViewById(R.id.refreshButton).setOnClickListener(v -> {
+            if (host.isSignedIn()) host.syncSubscriptions();
+            else host.signIn();
+        });
+        root.findViewById(R.id.moreButton).setOnClickListener(this::showMenu);
+        root.findViewById(R.id.signInButton).setOnClickListener(v -> host.signIn());
+        root.findViewById(R.id.importLink).setOnClickListener(v -> showImportHelp());
 
         nowPlaying.setOnClickListener(v -> host.showPlayer());
         nowPlayingToggle.setOnClickListener(v -> host.togglePlayback());
@@ -149,10 +175,45 @@ final class HomeScreen {
         return false;
     }
 
+    /** Re-reads the saved channel list and updates every part of the screen. */
     void refresh() {
         channels = ChannelStore.getAll(activity);
         gridAdapter.notifyDataSetChanged();
-        hint.setVisibility(channels.isEmpty() ? View.VISIBLE : View.GONE);
+        boolean signedIn = host.isSignedIn();
+        boolean hasChannels = !channels.isEmpty();
+
+        signInCard.setVisibility(!hasChannels && !signedIn && !syncing ? View.VISIBLE : View.GONE);
+        grid.setVisibility(hasChannels ? View.VISIBLE : View.GONE);
+        searchBox.setVisibility(hasChannels ? View.VISIBLE : View.GONE);
+        latestButton.setVisibility(hasChannels && signedIn ? View.VISIBLE : View.GONE);
+
+        String text = status;
+        if (text == null && hasChannels) {
+            long last = ChannelStore.lastSync(activity);
+            String when = last == 0 ? "" : DateUtils.getRelativeTimeSpanString(last,
+                    System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString();
+            text = signedIn
+                    ? activity.getString(R.string.sync_done, channels.size(), when)
+                    : activity.getString(R.string.sync_imported, channels.size());
+        }
+        statusText.setText(text == null ? "" : text);
+        syncProgress.setVisibility(syncing ? View.VISIBLE : View.GONE);
+        statusRow.setVisibility(syncing || (text != null && !text.isEmpty()) ? View.VISIBLE : View.GONE);
+
+        fillMissingAvatars();
+    }
+
+    /** Shows "Reading your subscriptions…" while a sync runs. */
+    void setSyncing(boolean value) {
+        syncing = value;
+        if (value) status = activity.getString(R.string.syncing);
+        refresh();
+    }
+
+    /** A message under the search box, or null for the usual "N channels · updated …". */
+    void setStatus(@Nullable String message) {
+        status = message;
+        refresh();
     }
 
     void setNowPlaying(String title, boolean playing) {
@@ -171,133 +232,81 @@ final class HomeScreen {
         io.shutdownNow();
     }
 
-    // ------------------------------------------------------------------ add / remove
+    // ------------------------------------------------------------------ menu / dialogs
 
-    private void showAddDialog() {
-        EditText input = new EditText(activity);
-        input.setHint(R.string.add_channel_input_hint);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        FrameLayout box = new FrameLayout(activity);
-        int pad = dp(20);
-        box.setPadding(pad, dp(8), pad, 0);
-        box.addView(input);
-
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(R.string.add_channel)
-                .setMessage(R.string.add_channel_help)
-                .setView(box)
-                .setPositiveButton(R.string.add, (d, w) -> lookUp(input.getText().toString()))
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            input.requestFocus();
-            InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
-            input.postDelayed(() -> imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT), 150);
+    private void showMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(activity, anchor);
+        Menu m = menu.getMenu();
+        boolean signedIn = host.isSignedIn();
+        m.add(0, 1, 0, R.string.refresh_subscriptions);
+        m.add(0, 2, 0, R.string.import_subscriptions);
+        m.add(0, 3, 0, signedIn ? R.string.sign_out : R.string.sign_in);
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    if (host.isSignedIn()) host.syncSubscriptions();
+                    else host.signIn();
+                    return true;
+                case 2:
+                    showImportHelp();
+                    return true;
+                case 3:
+                    if (host.isSignedIn()) confirmSignOut();
+                    else host.signIn();
+                    return true;
+                default:
+                    return false;
+            }
         });
-        dialog.show();
+        menu.show();
     }
 
-    private void lookUp(String text) {
-        String query = text.trim();
-        if (query.isEmpty()) return;
-        AlertDialog progress = progressDialog(R.string.looking_up);
-        io.execute(() -> {
-            try {
-                if (YouTubeScraper.toPageUrl(query) != null) {
-                    Channel c = YouTubeScraper.resolveChannel(query);
-                    main.post(() -> {
-                        progress.dismiss();
-                        if (c == null) toast(R.string.channel_not_found);
-                        else addChannel(c);
-                    });
-                } else {
-                    List<Channel> found = YouTubeScraper.searchChannels(query);
-                    main.post(() -> {
-                        progress.dismiss();
-                        if (found.isEmpty()) toast(R.string.channel_not_found);
-                        else chooseChannel(found);
-                    });
+    private void confirmSignOut() {
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.sign_out_title)
+                .setMessage(R.string.sign_out_message)
+                .setPositiveButton(R.string.sign_out, (d, w) -> host.signOut())
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void showImportHelp() {
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.import_help_title)
+                .setMessage(R.string.import_help)
+                .setPositiveButton(R.string.choose_file, (d, w) -> host.importSubscriptionsFile())
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /** Looks up logos for channels that don't have one yet (e.g. imported from a file). */
+    private void fillMissingAvatars() {
+        for (Channel c : channels) {
+            if (!c.avatarUrl.isEmpty() || avatarLookups.contains(c.id)) continue;
+            avatarLookups.add(c.id);
+            io.execute(() -> {
+                Channel full;
+                try {
+                    full = YouTubeScraper.channelById(c.id);
+                } catch (IOException e) {
+                    full = null;
                 }
-            } catch (IOException e) {
+                if (full == null || full.avatarUrl.isEmpty()) return;
+                // Keep the name from the subscription list; take the logo from the page.
+                Channel updated = new Channel(c.id, c.name.equals(c.id) ? full.name : c.name,
+                        full.avatarUrl, full.handle, null);
+                ChannelStore.update(activity, updated);
                 main.post(() -> {
-                    progress.dismiss();
-                    toast(R.string.network_error);
+                    channels = ChannelStore.getAll(activity);
+                    gridAdapter.notifyDataSetChanged();
                 });
-            }
-        });
-    }
-
-    /** Adds a channel by ID (from the "Add this channel" button on the block screen). */
-    void addChannelById(String channelId, Runnable onAdded) {
-        if (ChannelStore.contains(activity, channelId)) {
-            onAdded.run();
-            return;
-        }
-        io.execute(() -> {
-            Channel c;
-            try {
-                c = YouTubeScraper.channelById(channelId);
-            } catch (IOException e) {
-                c = null;
-            }
-            // Even if the page can't be read, the ID alone is enough to allow the channel.
-            final Channel channel = c != null ? c : new Channel(channelId, null, null, null, null);
-            main.post(() -> {
-                addChannel(channel);
-                onAdded.run();
             });
-        });
-    }
-
-    private void chooseChannel(List<Channel> found) {
-        ArrayAdapter<Channel> adapter = new ArrayAdapter<Channel>(activity, R.layout.item_channel_choice, found) {
-            @NonNull
-            @Override
-            public View getView(int position, View convertView, @NonNull ViewGroup parent) {
-                View v = convertView != null ? convertView
-                        : LayoutInflater.from(getContext()).inflate(R.layout.item_channel_choice, parent, false);
-                Channel c = getItem(position);
-                ((TextView) v.findViewById(R.id.name)).setText(c.name);
-                TextView sub = v.findViewById(R.id.subtitle);
-                sub.setText(c.subtitle);
-                sub.setVisibility(c.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
-                ImageLoader.load(v.findViewById(R.id.avatar), c.avatarUrl, true);
-                return v;
-            }
-        };
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.choose_channel)
-                .setAdapter(adapter, (d, which) -> addChannel(found.get(which)))
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-    }
-
-    private void addChannel(Channel c) {
-        if (ChannelStore.add(activity, c)) {
-            toast(activity.getString(R.string.channel_added, c.name));
-        } else {
-            toast(activity.getString(R.string.channel_already_added, c.name));
         }
-        refresh();
-    }
-
-    private void confirmRemove(Channel c) {
-        new AlertDialog.Builder(activity)
-                .setTitle(activity.getString(R.string.remove_channel_title, c.name))
-                .setMessage(R.string.remove_channel_message)
-                .setPositiveButton(R.string.remove, (d, w) -> {
-                    ChannelStore.remove(activity, c.id);
-                    toast(activity.getString(R.string.channel_removed, c.name));
-                    refresh();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
     }
 
     // ------------------------------------------------------------------ search
 
-    /** Searches every allowed channel for {@code text} and lists the videos found. */
+    /** Searches every subscribed channel for {@code text} and lists the videos found. */
     void search(String text) {
         String query = text.trim();
         if (query.isEmpty()) return;
@@ -327,6 +336,10 @@ final class HomeScreen {
             final int index = i;
             final Channel channel = chs.get(i);
             io.execute(() -> {
+                if (generation != searchGeneration) {
+                    finishOne(remaining, perChannel, generation, query, failed);
+                    return;
+                }
                 List<YouTubeScraper.Video> videos;
                 try {
                     videos = YouTubeScraper.searchInChannel(channel, query);
@@ -337,15 +350,19 @@ final class HomeScreen {
                 synchronized (perChannel) {
                     perChannel.set(index, videos);
                 }
-                if (remaining.decrementAndGet() == 0) {
-                    List<YouTubeScraper.Video> merged;
-                    synchronized (perChannel) {
-                        merged = interleave(perChannel);
-                    }
-                    main.post(() -> showResults(generation, query, merged, failed.get()));
-                }
+                finishOne(remaining, perChannel, generation, query, failed);
             });
         }
+    }
+
+    private void finishOne(AtomicInteger remaining, List<List<YouTubeScraper.Video>> perChannel,
+                           int generation, String query, AtomicBoolean failed) {
+        if (remaining.decrementAndGet() != 0) return;
+        List<YouTubeScraper.Video> merged;
+        synchronized (perChannel) {
+            merged = interleave(perChannel);
+        }
+        main.post(() -> showResults(generation, query, merged, failed.get()));
     }
 
     /** Mixes results so every channel's best matches come first. */
@@ -369,9 +386,10 @@ final class HomeScreen {
         resultsAdapter.clear();
         resultsAdapter.addAll(videos);
         if (videos.isEmpty()) {
-            showEmpty(activity.getString(failed ? R.string.network_error : R.string.search_no_results, query));
+            showEmpty(failed ? activity.getString(R.string.network_error)
+                    : activity.getString(R.string.search_no_results, query));
         } else if (failed) {
-            toast(R.string.search_partial_error);
+            Toast.makeText(activity, R.string.search_partial_error, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -387,41 +405,10 @@ final class HomeScreen {
         hideKeyboard();
     }
 
-    // ------------------------------------------------------------------ helpers
-
-    private AlertDialog progressDialog(int messageRes) {
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(24), dp(20), dp(24), dp(20));
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        ProgressBar bar = new ProgressBar(activity);
-        row.addView(bar, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        TextView text = new TextView(activity);
-        text.setText(messageRes);
-        text.setPadding(dp(20), 0, 0, 0);
-        text.setTextSize(16);
-        row.addView(text);
-        AlertDialog d = new AlertDialog.Builder(activity).setView(row).setCancelable(false).create();
-        d.show();
-        return d;
-    }
-
     private void hideKeyboard() {
         InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
         imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
         searchBox.clearFocus();
-    }
-
-    private void toast(int res) {
-        Toast.makeText(activity, res, Toast.LENGTH_LONG).show();
-    }
-
-    private void toast(String text) {
-        Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
-    }
-
-    private int dp(int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }
 
     // ------------------------------------------------------------------ adapters
@@ -429,12 +416,12 @@ final class HomeScreen {
     private final class ChannelGridAdapter extends BaseAdapter {
         @Override
         public int getCount() {
-            return channels.size() + 1; // + "Add channel" tile
+            return channels.size();
         }
 
         @Override
         public Object getItem(int position) {
-            return position < channels.size() ? channels.get(position) : null;
+            return channels.get(position);
         }
 
         @Override
@@ -446,19 +433,9 @@ final class HomeScreen {
         public View getView(int position, View convertView, ViewGroup parent) {
             View v = convertView != null ? convertView
                     : LayoutInflater.from(activity).inflate(R.layout.item_channel, parent, false);
-            ImageView avatar = v.findViewById(R.id.avatar);
-            TextView name = v.findViewById(R.id.name);
-            if (position < channels.size()) {
-                Channel c = channels.get(position);
-                name.setText(c.name);
-                avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                ImageLoader.load(avatar, c.avatarUrl, true);
-            } else {
-                name.setText(R.string.add_channel);
-                avatar.setTag(R.id.image_url, null);
-                avatar.setScaleType(ImageView.ScaleType.CENTER);
-                avatar.setImageResource(R.drawable.ic_add);
-            }
+            Channel c = channels.get(position);
+            ((TextView) v.findViewById(R.id.name)).setText(c.name);
+            ImageLoader.load(v.findViewById(R.id.avatar), c.avatarUrl, true);
             return v;
         }
     }

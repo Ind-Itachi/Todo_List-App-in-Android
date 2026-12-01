@@ -9,7 +9,8 @@
  *   pages, showing a "not in your list" screen instead.
  * - Sends YouTube's own home page and search to the app's home screen.
  *
- * The allowed channel IDs come from the app (YTBridge.allowedChannelIds()).
+ * The allowed channel IDs (the user's subscriptions) come from the app
+ * (YTBridge.allowedChannelIds()).
  * Relies on window.__ytDataHooks set up by adblock.js.
  */
 (function () {
@@ -192,7 +193,7 @@
   }
 
   var shownFor = null;
-  function showBlocked(channelId) {
+  function showBlocked() {
     var key = location.href;
     var existing = document.getElementById('__ytBlocked');
     if (existing && shownFor === key) return;
@@ -203,23 +204,14 @@
       'color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
       'text-align:center;padding:24px;box-sizing:border-box;font-family:Roboto,Arial,sans-serif');
     box.id = '__ytBlocked';
-    box.appendChild(el('div', 'font-size:56px;line-height:1', '🔒'));
-    box.appendChild(el('div', 'font-size:20px;font-weight:500;margin:16px 0 8px', "This channel isn't in your list"));
+    box.appendChild(el('div', 'font-size:56px;line-height:1', '\uD83D\uDD12'));
+    box.appendChild(el('div', 'font-size:20px;font-weight:500;margin:16px 0 8px', 'Not in your subscriptions'));
     box.appendChild(el('div', 'font-size:15px;opacity:.7;margin-bottom:28px;max-width:320px',
-      'Satsang Youtube only shows videos from the channels you have chosen.'));
-    var btnCss = 'font-size:16px;padding:12px 24px;border-radius:24px;border:0;margin:6px;min-width:220px;';
-    var home = el('button', btnCss + 'background:#fff;color:#0f0f0f', 'Go to my channels');
+      'Satsang Youtube only shows videos from channels you are subscribed to.'));
+    var home = el('button', 'font-size:16px;padding:12px 24px;border-radius:24px;border:0;min-width:220px;' +
+      'background:#fff;color:#0f0f0f', 'Go to my channels');
     home.addEventListener('click', function () { try { YTBridge.goHome(); } catch (e) {} });
     box.appendChild(home);
-    if (channelId) {
-      var add = el('button', btnCss + 'background:#272727;color:#fff', 'Add this channel to my list');
-      add.addEventListener('click', function () {
-        add.textContent = 'Adding…';
-        add.disabled = true;
-        try { YTBridge.addChannel(channelId); } catch (e) {}
-      });
-      box.appendChild(add);
-    }
     document.documentElement.appendChild(box);
   }
 
@@ -251,17 +243,14 @@
 
     var vid = currentVideoId();
     var ch = channelOfPath(path);
-    var blockedChannel = null, blocked = false;
+    var blocked = false;
     if (vid && Object.prototype.hasOwnProperty.call(blockedVideos, vid)) {
-      blocked = true;
-      blockedChannel = blockedVideos[vid];
+      blocked = !isAllowed(blockedVideos[vid]); // may have been subscribed since
     } else if (ch && !isAllowed(ch)) {
       blocked = true;
-      blockedChannel = ch;
     }
-    if (blocked && isAllowed(blockedChannel)) blocked = false; // channel was just added
     if (blocked) {
-      showBlocked(blockedChannel);
+      showBlocked();
       var v = document.querySelector('video');
       if (v && !v.paused) {
         if (window.__ytbg) window.__ytbg.wantPlay = false;

@@ -1,6 +1,5 @@
 package com.example.ytbackground;
 
-import android.net.Uri;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -19,13 +18,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reads public YouTube pages to look up channels and search inside a channel.
+ * Reads public YouTube pages: a channel's name / logo, and search inside a channel.
  * All methods do network I/O: call them from a background thread.
  */
 final class YouTubeScraper {
@@ -65,7 +63,6 @@ final class YouTubeScraper {
             Pattern.compile("<meta itemprop=\"(?:identifier|channelId)\" content=\"(UC[\\w-]{22})\"");
     private static final Pattern CANONICAL_CHANNEL =
             Pattern.compile("<link rel=\"canonical\" href=\"https://www\\.youtube\\.com/channel/(UC[\\w-]{22})\"");
-    private static final Pattern ANY_CHANNEL_ID = Pattern.compile("\"channelId\":\"(UC[\\w-]{22})\"");
     private static final Pattern OG_TITLE = Pattern.compile("<meta property=\"og:title\" content=\"([^\"]*)\"");
     private static final Pattern OG_IMAGE = Pattern.compile("<meta property=\"og:image\" content=\"([^\"]*)\"");
     private static final Pattern VANITY =
@@ -74,55 +71,6 @@ final class YouTubeScraper {
     private static final Pattern AVATAR_SIZE = Pattern.compile("=s\\d+-");
 
     private YouTubeScraper() {
-    }
-
-    // ------------------------------------------------------------------ input parsing
-
-    /**
-     * Turns what the user typed into a YouTube page URL, or null if it looks like
-     * a plain name that should be searched for instead.
-     */
-    @Nullable
-    static String toPageUrl(String input) {
-        String s = input.trim();
-        if (s.isEmpty()) return null;
-        if (CHANNEL_ID.matcher(s).matches()) return "https://www.youtube.com/channel/" + s;
-        if (s.startsWith("@") && !s.contains(" ")) return "https://www.youtube.com/" + s;
-
-        Matcher m = Pattern.compile("(https?://\\S+|(?:www\\.|m\\.)?(?:youtube\\.com|youtu\\.be)/\\S*)",
-                Pattern.CASE_INSENSITIVE).matcher(s);
-        if (!m.find()) return null;
-        String url = m.group(1);
-        if (!url.toLowerCase(Locale.ROOT).startsWith("http")) url = "https://" + url;
-        Uri uri = Uri.parse(url);
-        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        if (host.equals("youtu.be")) {
-            return "https://www.youtube.com/watch?v=" + uri.getLastPathSegment();
-        }
-        if (!host.equals("youtube.com") && !host.endsWith(".youtube.com")) return null;
-        // Use the desktop site: it has the richest page data.
-        return url.replaceFirst("(?i)://(m\\.|music\\.)?(www\\.)?youtube\\.com", "://www.youtube.com");
-    }
-
-    private static boolean isVideoUrl(String url) {
-        return url.contains("/watch") || url.contains("/shorts/") || url.contains("/live/")
-                || url.contains("/embed/");
-    }
-
-    // ------------------------------------------------------------------ channel lookup
-
-    /** Looks up a channel from a channel link, @handle, channel ID or any video link. */
-    @Nullable
-    static Channel resolveChannel(String input) throws IOException {
-        String url = toPageUrl(input);
-        if (url == null) return null;
-        if (isVideoUrl(url)) {
-            String html = fetch(url);
-            String id = first(html, ANY_CHANNEL_ID);
-            if (id == null) return null;
-            url = "https://www.youtube.com/channel/" + id;
-        }
-        return parseChannelPage(fetch(url));
     }
 
     /** Looks up a channel from its ID (used by "Add this channel" on the block screen). */
@@ -153,41 +101,6 @@ final class YouTubeScraper {
             }
         }
         return new Channel(id, name, smallAvatar(avatar), handle, null);
-    }
-
-    /** Searches YouTube for channels by name. */
-    @NonNull
-    static List<Channel> searchChannels(String query) throws IOException {
-        // sp=EgIQAg%3D%3D = "Type: Channel" filter.
-        return parseChannelSearch(fetch("https://www.youtube.com/results?search_query=" + encode(query)
-                + "&sp=EgIQAg%253D%253D"));
-    }
-
-    @NonNull
-    static List<Channel> parseChannelSearch(String html) {
-        List<Channel> out = new ArrayList<>();
-        try {
-            JSONObject data = extractInitialData(html);
-            if (data == null) return out;
-            List<JSONObject> renderers = new ArrayList<>();
-            findAll(data, "channelRenderer", renderers, 0);
-            Map<String, Channel> unique = new LinkedHashMap<>();
-            for (JSONObject r : renderers) {
-                String id = r.optString("channelId", "");
-                if (!CHANNEL_ID.matcher(id).matches() || unique.containsKey(id)) continue;
-                String name = text(r.optJSONObject("title"));
-                String avatar = lastThumbnail(r.optJSONObject("thumbnail"));
-                String sub = text(r.optJSONObject("subscriberCountText"));
-                String handle = sub.startsWith("@") ? sub : "";
-                String videos = text(r.optJSONObject("videoCountText"));
-                String subtitle = join(" · ", sub, videos);
-                unique.put(id, new Channel(id, name, smallAvatar(avatar), handle, subtitle));
-                if (unique.size() >= 12) break;
-            }
-            out.addAll(unique.values());
-        } catch (JSONException ignored) {
-        }
-        return out;
     }
 
     // ------------------------------------------------------------------ search in a channel

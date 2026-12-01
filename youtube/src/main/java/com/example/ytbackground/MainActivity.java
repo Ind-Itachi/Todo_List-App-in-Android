@@ -11,6 +11,8 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -19,6 +21,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -36,6 +39,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -44,11 +48,18 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity implements PlayerController, HomeScreen.Host {
 
@@ -64,6 +75,16 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             "/pagead/", "/api/stats/ads", "/ptracking", "/get_midroll_info",
             "/youtubei/v1/player/ad_break", "/pcs/activeview", "/ad_data_204", "/generate_204?ad"
     };
+
+    /** Google sign-in for YouTube; afterwards lands on the subscriptions list page. */
+    private static final String SIGN_IN_URL = "https://accounts.google.com/ServiceLogin?service=youtube"
+            + "&uilel=3&passive=true&hl=en&continue="
+            + Uri.encode("https://www.youtube.com/signin?action_handle_signin=true&app=m&hl=en&next="
+            + Uri.encode("https://m.youtube.com/feed/channels"));
+    /** A light YouTube page to run the subscription reader in. */
+    private static final String SYNC_PAGE_URL = "https://m.youtube.com/feed/channels";
+    private static final long AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000L;
+    private static final long SYNC_TIMEOUT_MS = 60 * 1000L;
 
     private static final String[] INTERNAL_DOMAINS = {
             "youtube.com", "youtu.be", "youtube-nocookie.com",
@@ -82,6 +103,17 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private boolean clearHistoryOnLoad;
     private String nowTitle = "";
     private boolean nowPlaying;
+    private boolean signInInProgress;
+    /** The last URL the app asked the WebView to load. */
+    @Nullable private String requestedUrl;
+    /** Run the subscription reader once the current YouTube page has loaded. */
+    private boolean pendingSync;
+    private boolean syncRunning;
+    private int syncGeneration;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private final ActivityResultLauncher<String[]> importLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::importFrom);
 
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> { });
@@ -100,7 +132,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         // Ad blocker first (it sets up the data hooks the channel filter uses),
         // so everything is in place before YouTube's own scripts run.
         injectScript = readAsset("adblock.js") + "\n" + readAsset("channel_filter.js")
-                + "\n" + readAsset("background_play.js");
+                + "\n" + readAsset("background_play.js") + "\n" + readAsset("subscriptions.js");
         setupWebView();
         PlaybackService.setController(this);
 
@@ -129,6 +161,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         String url = urlFromIntent(getIntent());
         if (url != null) openUrl(url);
         else showHome();
+
+        // Pick up channels subscribed to since last time.
+        if (isSignedIn()) syncSubscriptions();
     }
 
     @Override
@@ -157,6 +192,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         nowPlaying = false;
         home.setNowPlaying("", false);
         clearHistoryOnLoad = true;
+        requestedUrl = url;
         webView.loadUrl(url);
         showBrowser();
     }
@@ -172,6 +208,144 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         else play();
     }
 
+    // ------------------------------------------------------------------ YouTube account / subscriptions
+
+    @Override
+    public boolean isSignedIn() {
+        String cookies = CookieManager.getInstance().getCookie("https://www.youtube.com");
+        return cookies != null && (cookies.contains("SAPISID=") || cookies.contains("__Secure-3PAPISID="));
+    }
+
+    @Override
+    public void signIn() {
+        signInInProgress = true;
+        openUrl(SIGN_IN_URL);
+    }
+
+    /** Called as sign-in pages load: once YouTube has its login cookies, go home and sync. */
+    private void checkSignInFinished(@Nullable String url) {
+        if (!signInInProgress || url == null || !isYouTubeUrl(url) || !isSignedIn()) return;
+        signInInProgress = false;
+        showHome();
+        syncSubscriptions();
+    }
+
+    @Override
+    public void syncSubscriptions() {
+        if (!isSignedIn()) {
+            home.setStatus(getString(R.string.sync_signed_out));
+            return;
+        }
+        if (syncRunning) return;
+        syncRunning = true;
+        final int generation = ++syncGeneration;
+        home.setSyncing(true);
+        mainHandler.postDelayed(() -> {
+            if (syncRunning && generation == syncGeneration) finishSync(getString(R.string.sync_failed));
+        }, SYNC_TIMEOUT_MS);
+
+        String current = webView.getUrl();
+        if (current != null && isYouTubeUrl(current) && webView.getProgress() == 100) {
+            // Run in the page that is already open (e.g. while a video plays).
+            runSyncScript();
+        } else if ((current != null && isYouTubeUrl(current))
+                || (requestedUrl != null && isYouTubeUrl(requestedUrl))) {
+            // A YouTube page is loading: run when it has finished.
+            pendingSync = true;
+        } else {
+            pendingSync = true;
+            requestedUrl = SYNC_PAGE_URL;
+            webView.loadUrl(SYNC_PAGE_URL);
+        }
+    }
+
+    private void runSyncScript() {
+        webView.evaluateJavascript(
+                "(window.__ytSubs && __ytSubs.sync()) || YTBridge.onSubscriptionsError('not_ready')", null);
+    }
+
+    /** Ends a sync; {@code error} null means success. */
+    private void finishSync(@Nullable String error) {
+        syncRunning = false;
+        pendingSync = false;
+        home.setSyncing(false);
+        home.setStatus(error);
+    }
+
+    private void onSubscriptionsLoaded(String json) {
+        List<Channel> list = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                list.add(new Channel(o.getString("id"), o.optString("name"), o.optString("avatar"), null, null));
+            }
+        } catch (JSONException e) {
+            finishSync(getString(R.string.sync_failed));
+            return;
+        }
+        ChannelStore.setAll(this, list);
+        finishSync(list.isEmpty() ? getString(R.string.no_subscriptions) : null);
+    }
+
+    @Override
+    public void signOut() {
+        PlaybackService.stop();
+        CookieManager.getInstance().removeAllCookies(removed -> {
+            CookieManager.getInstance().flush();
+            home.refresh();
+        });
+        WebStorage.getInstance().deleteAllData();
+        webView.clearCache(true);
+        requestedUrl = null;
+        webView.loadUrl("about:blank");
+        ChannelStore.clear(this);
+        nowTitle = "";
+        home.setNowPlaying("", false);
+        home.setStatus(null);
+        showHome();
+    }
+
+    @Override
+    public void importSubscriptionsFile() {
+        try {
+            importLauncher.launch(new String[]{"text/csv", "text/comma-separated-values", "text/plain",
+                    "application/csv", "application/vnd.ms-excel", "application/octet-stream"});
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importFrom(@Nullable Uri uri) {
+        if (uri == null) return;
+        List<Channel> channels = Collections.emptyList();
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in != null) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] b = new byte[16384];
+                int n;
+                while ((n = in.read(b)) != -1 && buf.size() < 5 * 1024 * 1024) buf.write(b, 0, n);
+                channels = TakeoutImport.parse(buf.toString(StandardCharsets.UTF_8.name()));
+            }
+        } catch (IOException | SecurityException e) {
+            channels = Collections.emptyList();
+        }
+        if (channels.isEmpty()) {
+            Toast.makeText(this, R.string.import_failed, Toast.LENGTH_LONG).show();
+            return;
+        }
+        ChannelStore.setAll(this, channels);
+        home.setStatus(null);
+        Toast.makeText(this, getString(R.string.imported, channels.size()), Toast.LENGTH_SHORT).show();
+    }
+
+    private static boolean isYouTubeUrl(String url) {
+        String host = Uri.parse(url).getHost();
+        if (host == null) return false;
+        host = host.toLowerCase(Locale.ROOT);
+        return host.equals("youtube.com") || host.endsWith(".youtube.com");
+    }
+
     // ------------------------------------------------------------------ lifecycle
 
     @Override
@@ -180,6 +354,10 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         webView.onResume();
         webView.resumeTimers();
         setPageBackground(false);
+        if (home != null && isSignedIn() && !signInInProgress
+                && System.currentTimeMillis() - ChannelStore.lastSync(this) > AUTO_SYNC_INTERVAL_MS) {
+            syncSubscriptions();
+        }
     }
 
     @Override
@@ -231,6 +409,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
 
+        // Don't tell websites (including Google sign-in) that this is an app's WebView.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             // Keep the renderer at high priority even when the app is not visible.
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
@@ -275,6 +458,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 }
                 injectScript(); // no-op if already injected
                 CookieManager.getInstance().flush();
+                checkSignInFinished(url);
+                if (pendingSync && url != null && isYouTubeUrl(url)) {
+                    pendingSync = false;
+                    runSyncScript();
+                }
             }
 
             @Override
@@ -329,6 +517,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             if (isYouTubeHome(uri)) {
                 // YouTube's own recommendations page -> the app's channel list.
                 showHome();
+                checkSignInFinished(uri.toString());
                 return true;
             }
             if (isInternalHost(uri.getHost())) return false;
@@ -546,11 +735,16 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             });
         }
 
-        /** "Add this channel to my list" on the block screen. */
+        /** The user's subscriptions, read by subscriptions.js. */
         @JavascriptInterface
-        public void addChannel(String channelId) {
-            if (channelId == null) return;
-            runOnUiThread(() -> home.addChannelById(channelId, () -> webView.reload()));
+        public void onSubscriptions(String json) {
+            runOnUiThread(() -> onSubscriptionsLoaded(json == null ? "[]" : json));
+        }
+
+        @JavascriptInterface
+        public void onSubscriptionsError(String reason) {
+            runOnUiThread(() -> finishSync(getString("signed_out".equals(reason)
+                    ? R.string.sync_signed_out : R.string.sync_failed)));
         }
 
         /** False while a phone/VoIP call is ringing or active, so we never resume over a call. */

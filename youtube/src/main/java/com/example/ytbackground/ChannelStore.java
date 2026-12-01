@@ -11,13 +11,20 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-/** The list of allowed channels, saved on the phone. Safe to call from any thread. */
+/**
+ * The allowed channels (the user's YouTube subscriptions), saved on the phone.
+ * Safe to call from any thread.
+ */
 final class ChannelStore {
 
     private static final String PREFS = "channels";
     private static final String KEY = "list";
+    private static final String KEY_LAST_SYNC = "last_sync";
 
     private static List<Channel> cache;
 
@@ -42,23 +49,45 @@ final class ChannelStore {
         return Collections.unmodifiableList(new ArrayList<>(cache));
     }
 
-    /** @return false if the channel was already in the list. */
-    static synchronized boolean add(Context context, Channel channel) {
-        List<Channel> list = new ArrayList<>(getAll(context));
-        for (Channel c : list) {
-            if (c.id.equals(channel.id)) return false;
+    /** Replaces the whole list (after reading the user's subscriptions), sorted by name. */
+    static synchronized void setAll(Context context, List<Channel> channels) {
+        // Keep logos we already know if the new data has none.
+        Map<String, Channel> old = new HashMap<>();
+        for (Channel c : getAll(context)) old.put(c.id, c);
+        Map<String, Channel> unique = new LinkedHashMap<>();
+        for (Channel c : channels) {
+            Channel prev = old.get(c.id);
+            if (c.avatarUrl.isEmpty() && prev != null && !prev.avatarUrl.isEmpty()) {
+                c = new Channel(c.id, c.name, prev.avatarUrl, c.handle, null);
+            }
+            unique.put(c.id, c);
         }
-        list.add(channel);
+        List<Channel> list = new ArrayList<>(unique.values());
+        Collections.sort(list, (a, b) -> a.name.compareToIgnoreCase(b.name));
         save(context, list);
-        return true;
+        prefs(context).edit().putLong(KEY_LAST_SYNC, System.currentTimeMillis()).apply();
     }
 
-    static synchronized void remove(Context context, String channelId) {
+    /** Updates one channel's details (e.g. its logo, looked up later). */
+    static synchronized void update(Context context, Channel channel) {
         List<Channel> list = new ArrayList<>(getAll(context));
-        for (int i = list.size() - 1; i >= 0; i--) {
-            if (list.get(i).id.equals(channelId)) list.remove(i);
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id.equals(channel.id)) {
+                list.set(i, channel);
+                save(context, list);
+                return;
+            }
         }
-        save(context, list);
+    }
+
+    static synchronized void clear(Context context) {
+        save(context, new ArrayList<>());
+        prefs(context).edit().remove(KEY_LAST_SYNC).apply();
+    }
+
+    /** When the subscriptions were last read, or 0 if never. */
+    static long lastSync(Context context) {
+        return prefs(context).getLong(KEY_LAST_SYNC, 0);
     }
 
     static synchronized boolean contains(Context context, String channelId) {
