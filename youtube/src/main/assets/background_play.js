@@ -5,7 +5,9 @@
  *    pauses the video when the app is minimised or the screen is locked.
  * 2. Watches the <video> element and reports play / pause / title to the app
  *    (YTBridge), which drives the media notification and lock-screen controls.
- * 3. Exposes window.__ytbg so the app can play / pause / seek from the
+ * 3. Plays with sound: unmutes videos / Shorts that YouTube starts muted
+ *    (unless the user muted on purpose).
+ * 4. Exposes window.__ytbg so the app can play / pause / seek from the
  *    notification. If the video gets paused right as the app goes to the
  *    background, it is resumed (but never during a phone call, and never
  *    later on, so pauses caused by calls or other music apps are respected).
@@ -135,6 +137,86 @@
     var key = title() + '|' + videoId();
     if (v && key !== lastKey) { lastKey = key; report(v); }
   }, 1000);
+
+  // ---- Sound on by default ------------------------------------------------
+  // YouTube's mobile site starts videos and every new Short muted. In this app
+  // autoplay with sound is allowed, so unmute automatically, unless the user
+  // muted on purpose with the mute button (remembered until they unmute).
+  var MUTE_KEY = '__ytUserMuted';
+  function userMuted() {
+    try { return localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { return false; }
+  }
+  function setUserMuted(m) {
+    try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch (e) {}
+  }
+
+  // YouTube's own saved volume: start unmuted at full volume.
+  if (!userMuted()) {
+    try {
+      var now = Date.now();
+      localStorage.setItem('yt-player-volume', JSON.stringify({
+        data: JSON.stringify({ volume: 100, muted: false }),
+        expiration: now + 30 * 24 * 3600 * 1000, creation: now
+      }));
+    } catch (e) {}
+  }
+
+  function playerOf(v) {
+    return v && v.closest ? v.closest('.html5-video-player, #movie_player') : null;
+  }
+
+  function isAd(v) {
+    var p = playerOf(v);
+    return !!p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'));
+  }
+
+  function soundPage() {
+    return /^\/(watch|shorts|live|embed)/.test(location.pathname);
+  }
+
+  var unmutes = new WeakMap(); // video -> [src, count] (stop if YouTube keeps re-muting)
+  var soundControlTappedAt = 0;
+  function ensureSound(v) {
+    if (!v || userMuted() || !soundPage() || isAd(v)) return;
+    if (Date.now() - soundControlTappedAt < 1000) return; // the user is using the mute button
+    if (!v.muted && v.volume > 0) return;
+    var rec = unmutes.get(v);
+    var src = v.currentSrc || v.src || '';
+    if (!rec || rec[0] !== src) rec = [src, 0];
+    if (rec[1] >= 4) return;
+    rec[1]++;
+    unmutes.set(v, rec);
+    var p = playerOf(v);
+    try { if (p && typeof p.unMute === 'function') p.unMute(); } catch (e) {}
+    try { if (p && typeof p.setVolume === 'function' && v.volume === 0) p.setVolume(100); } catch (e) {}
+    v.muted = false;
+    if (v.volume === 0) v.volume = 1;
+  }
+
+  // Taps on a mute / unmute / volume control record what the user wants.
+  document.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest ? e.target.closest(
+      '[aria-label], .ytp-mute-button, .ytp-unmute, [class*="mute"], [class*="volume"]') : null;
+    if (!t) return;
+    var label = ((t.getAttribute && (t.getAttribute('aria-label') || '')) + ' ' + (t.className || '')).toLowerCase();
+    if (!/mute|sound|volume/.test(label)) return;
+    soundControlTappedAt = Date.now();
+    setTimeout(function () {
+      var v = mainVideo();
+      if (v && !isAd(v)) setUserMuted(v.muted || v.volume === 0);
+      soundControlTappedAt = 0; // choice recorded
+    }, 300);
+  }, true);
+
+  ['play', 'playing', 'loadeddata', 'volumechange'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (e.target && e.target.tagName === 'VIDEO') setTimeout(function () { ensureSound(e.target); }, 50);
+    }, true);
+  });
+  setInterval(function () {
+    var v = mainVideo();
+    if (v && !v.paused) ensureSound(v);
+  }, 500);
 
   // ---- 3. Controls used by the app --------------------------------------
   st.setBackground = function (b) {

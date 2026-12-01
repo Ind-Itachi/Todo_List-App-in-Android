@@ -26,6 +26,8 @@ video playing when the app is minimised or the phone is locked.
 - **Search my channels**: the search box searches inside each of your channels only.
 - Channel pages and videos use the YouTube mobile site (`m.youtube.com`) inside the app.
 - **Background playback**: press Home or lock the screen and the video keeps playing.
+- **Sound on**: videos and Shorts play with sound (YouTube's mobile site starts them muted). If you
+  mute on purpose with the mute button, the app remembers until you unmute.
 - **Ad blocking**: video ads are removed before they are scheduled; any that slip through are muted and skipped instantly. Ad banners and promoted feed items are hidden.
 - Media notification + lock-screen controls: play/pause, back 10 s, forward 10 s, seek bar, close.
 - Video thumbnail and title on the lock screen.
