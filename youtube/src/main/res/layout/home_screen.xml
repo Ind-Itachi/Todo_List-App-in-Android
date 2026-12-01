@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/homePane"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/cinematic_bg"
     android:clickable="true"
-    android:focusable="true"
+    android:focusable="true">
+
+    <com.example.ytbackground.LiquidBackgroundView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:orientation="vertical">
 
     <LinearLayout
@@ -29,6 +36,7 @@
 
         <ImageButton
             android:id="@+id/refreshButton"
+            android:stateListAnimator="@animator/press_scale"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
@@ -37,6 +45,7 @@
 
         <ImageButton
             android:id="@+id/moreButton"
+            android:stateListAnimator="@animator/press_scale"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
@@ -66,6 +75,7 @@
 
     <TextView
         android:id="@+id/latestButton"
+        android:stateListAnimator="@animator/press_scale"
         android:layout_width="wrap_content"
         android:layout_height="40dp"
         android:layout_marginStart="16dp"
@@ -125,9 +135,12 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:layout_margin="20dp"
+                android:background="@drawable/glass_bg"
                 android:gravity="center"
                 android:orientation="vertical"
-                android:padding="32dp">
+                android:padding="28dp">
 
                 <ImageView
                     android:layout_width="96dp"
@@ -156,6 +169,7 @@
 
                 <TextView
                     android:id="@+id/signInButton"
+                    android:stateListAnimator="@animator/press_scale"
                     android:layout_width="wrap_content"
                     android:layout_height="48dp"
                     android:layout_marginTop="24dp"
@@ -187,6 +201,7 @@
             android:id="@+id/channelGrid"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:layoutAnimation="@anim/grid_rise"
             android:clipToPadding="false"
             android:columnWidth="104dp"
             android:horizontalSpacing="4dp"
@@ -201,7 +216,7 @@
             android:id="@+id/resultsPane"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@drawable/cinematic_bg"
+            android:background="#B30C0907"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -214,6 +229,7 @@
 
                 <ImageButton
                     android:id="@+id/resultsBack"
+            android:stateListAnimator="@animator/press_scale"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
@@ -241,6 +257,7 @@
                     android:id="@+id/resultsList"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:layoutAnimation="@anim/list_rise"
                     android:divider="@null"
                     android:listSelector="@android:color/transparent" />
 
@@ -269,8 +286,12 @@
     <LinearLayout
         android:id="@+id/nowPlaying"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:background="@color/surface"
+        android:layout_height="60dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/glass_bg"
+        android:stateListAnimator="@animator/press_scale"
         android:foreground="?attr/selectableItemBackground"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -298,6 +319,7 @@
 
         <ImageButton
             android:id="@+id/nowPlayingToggle"
+            android:stateListAnimator="@animator/press_scale"
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:background="?attr/selectableItemBackgroundBorderless"
@@ -305,3 +327,4 @@
             android:src="@drawable/ic_pause" />
     </LinearLayout>
 </LinearLayout>
+</FrameLayout>

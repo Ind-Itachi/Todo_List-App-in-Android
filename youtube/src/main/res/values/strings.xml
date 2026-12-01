@@ -40,4 +40,5 @@
     <string name="search_partial_error">Some channels couldn\'t be searched (no internet?).</string>
     <string name="search_need_channels">Sign in first, then search your subscribed channels here.</string>
     <string name="back">Back</string>
+    <string name="loading">Loading your subscriptions…</string>
 </resources>

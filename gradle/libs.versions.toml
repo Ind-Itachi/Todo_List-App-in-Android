@@ -11,6 +11,7 @@ recyclerview = "1.4.0"
 core = "1.13.1"
 webkit = "1.12.1"
 media = "1.7.0"
+swiperefreshlayout = "1.1.0"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -24,6 +25,7 @@ recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version
 core = { group = "androidx.core", name = "core", version.ref = "core" }
 webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 media = { group = "androidx.media", name = "media", version.ref = "media" }
+swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "swiperefreshlayout" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

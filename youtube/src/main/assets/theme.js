@@ -1,13 +1,18 @@
 /*
- * "Cinematic dark saffron" theme for YouTube's pages.
+ * "Liquid glass" cinematic dark saffron theme for YouTube's pages.
  *
  * Four colours:
  *   Night ink     #0C0907  backgrounds
- *   Smoked umber  #1E1610  bars, cards, menus
- *   Deep saffron  #FF9933  accents: active tab, progress bar, buttons, chips
+ *   Smoked umber  #1E1610  glass tint for bars, cards, menus
+ *   Deep saffron  #FF9933  accents: active tab, progress bar, buttons, chips, light
  *   Temple ivory  #F4E8D4  text and icons (lighter shades = ivory with transparency)
  *
- * Forces YouTube's dark mode and overrides its colour variables.
+ * - Forces YouTube's dark mode and overrides its colour variables.
+ * - A slowly drifting saffron "liquid light" behind the pages; frosted-glass
+ *   top bar, tab bar, chips and menus (the top bar firms up as you scroll).
+ * - Feed items rise in as they appear and react to scrolling; anything touched
+ *   presses in, and a saffron ripple follows the finger.
+ * Everything animates on the GPU (transform / opacity) to keep scrolling smooth.
  */
 (function () {
   if (window.__ytTheme) return;
@@ -16,20 +21,24 @@
   var INK = '#0C0907', UMBER = '#1E1610', SAFFRON = '#FF9933', IVORY = '#F4E8D4';
   function ivory(a) { return 'rgba(244,232,212,' + a + ')'; }
   function saffron(a) { return 'rgba(255,153,51,' + a + ')'; }
+  function umber(a) { return 'rgba(30,22,16,' + a + ')'; }
+  var EASE = 'cubic-bezier(.2,.8,.2,1)';
+  var GLASS = 'backdrop-filter: blur(20px) saturate(170%) !important; -webkit-backdrop-filter: blur(20px) saturate(170%) !important;';
 
   var vars = {
-    '--yt-spec-base-background': INK,
-    '--yt-spec-raised-background': UMBER,
-    '--yt-spec-menu-background': UMBER,
+    // Page backgrounds are see-through so the liquid light shows; panels are glass.
+    '--yt-spec-base-background': 'transparent',
+    '--yt-spec-general-background-a': 'transparent',
+    '--yt-spec-general-background-b': 'transparent',
+    '--yt-spec-general-background-c': umber(0.55),
+    '--yt-spec-raised-background': umber(0.78),
+    '--yt-spec-menu-background': umber(0.86),
     '--yt-spec-inverted-background': IVORY,
     '--yt-spec-additive-background': ivory(0.08),
-    '--yt-spec-general-background-a': INK,
-    '--yt-spec-general-background-b': INK,
-    '--yt-spec-general-background-c': UMBER,
     '--yt-spec-brand-background-solid': INK,
-    '--yt-spec-brand-background-primary': 'rgba(12,9,7,0.97)',
-    '--yt-spec-brand-background-secondary': 'rgba(30,22,16,0.95)',
-    '--yt-spec-snackbar-background': UMBER,
+    '--yt-spec-brand-background-primary': umber(0.55),
+    '--yt-spec-brand-background-secondary': umber(0.7),
+    '--yt-spec-snackbar-background': umber(0.92),
     '--yt-spec-text-primary': IVORY,
     '--yt-spec-text-primary-inverse': INK,
     '--yt-spec-text-secondary': ivory(0.66),
@@ -47,7 +56,7 @@
     '--yt-spec-10-percent-layer': ivory(0.10),
     '--yt-spec-badge-chip-background': ivory(0.10),
     '--yt-spec-button-chip-background-hover': ivory(0.18),
-    '--yt-spec-outline': ivory(0.16),
+    '--yt-spec-outline': ivory(0.14),
     '--yt-spec-touch-response': saffron(0.6),
     '--yt-spec-mono-filled': IVORY,
     '--yt-spec-mono-filled-hover': '#E8DAC2',
@@ -60,82 +69,157 @@
     '--yt-spec-red-indicator': SAFFRON,
     '--yt-spec-error-indicator': SAFFRON
   };
-
   var decl = Object.keys(vars).map(function (k) { return k + ':' + vars[k] + ' !important;'; }).join('');
+
+  var ITEMS = 'ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ' +
+    'ytm-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-compact-playlist-renderer, ' +
+    'ytm-compact-channel-renderer, ytm-channel-list-item-renderer, ytm-playlist-video-renderer';
+  var THUMBS = 'ytm-thumbnail-cover, .media-item-thumbnail-container, .video-thumbnail-container-large, ' +
+    '.video-thumbnail-container-compact, yt-thumbnail-view-model, .shortsLockupViewModelHostThumbnailContainer, ' +
+    '.reel-item-thumbnail, ytm-shorts-lockup-view-model .shortsLockupViewModelHostThumbnail';
 
   var css = [
     'html, html[dark], html[darker-dark-theme], ytm-app, ytd-app {' + decl + 'color-scheme: dark !important;}',
-    'html, body, ytm-app, ytm-browse, ytm-single-column-browse-results-renderer,',
-    'ytm-single-column-watch-next-results-renderer, .page-container { background-color: ' + INK + ' !important; }',
+    'html { background: ' + INK + ' !important; --sg-scroll: 0; }',
+    'body, ytm-app, ytm-browse, ytm-single-column-browse-results-renderer, ytm-single-column-watch-next-results-renderer,',
+    '.page-container, ytm-rich-grid-renderer, ytm-section-list-renderer, .tab-content { background: transparent !important; }',
 
-    // Cinematic top bar and tab bar: soft umber gradient with a saffron hairline.
+    // Liquid light behind everything.
+    '#__sgLiquid { position: fixed; inset: -30vmax; z-index: -1; pointer-events: none; will-change: transform;',
+    '  background: radial-gradient(38vmax 38vmax at 22% 18%, ' + saffron(0.16) + ', transparent 62%),',
+    '    radial-gradient(46vmax 46vmax at 82% 32%, rgba(140,70,20,.26), transparent 62%),',
+    '    radial-gradient(52vmax 52vmax at 50% 88%, ' + saffron(0.09) + ', transparent 62%), ' + INK + ';',
+    '  animation: sgDrift 28s ease-in-out infinite alternate; }',
+    '@keyframes sgDrift { 0% { transform: translate3d(0,0,0) rotate(0); } 50% { transform: translate3d(4vmax,-3vmax,0) rotate(8deg); }',
+    '  100% { transform: translate3d(-3vmax,4vmax,0) rotate(-6deg); } }',
+
+    // Glass top bar (firms up as you scroll) and tab bar.
     'ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar {',
-    '  background: linear-gradient(180deg, ' + UMBER + ' 0%, ' + INK + ' 100%) !important;',
-    '  box-shadow: 0 1px 0 ' + saffron(0.18) + ' !important; }',
-    'ytm-pivot-bar-renderer {',
-    '  background: linear-gradient(0deg, ' + UMBER + ' 0%, ' + INK + ' 100%) !important;',
-    '  border-top: 1px solid ' + saffron(0.18) + ' !important; }',
+    '  background: rgba(18,13,10, calc(.30 + .50 * var(--sg-scroll))) !important; ' + GLASS,
+    '  border-bottom: 1px solid ' + ivory(0.07) + ' !important; box-shadow: 0 8px 24px -16px rgba(0,0,0, calc(.9 * var(--sg-scroll))) !important;',
+    '  transition: background .25s ease, box-shadow .25s ease; }',
+    'ytm-pivot-bar-renderer { background: ' + umber(0.55) + ' !important; ' + GLASS,
+    '  border-top: 1px solid ' + ivory(0.08) + ' !important; box-shadow: 0 -10px 30px -18px ' + saffron(0.35) + ' !important; }',
+    'ytm-pivot-bar-item-renderer { transition: transform .25s ' + EASE + '; }',
+    'ytm-pivot-bar-item-renderer:active { transform: scale(.88); }',
     'ytm-pivot-bar-item-renderer [aria-selected="true"], ytm-pivot-bar-item-renderer [aria-selected="true"] *,',
     '.pivot-bar-item-tab[aria-selected="true"], .pivot-bar-item-tab[aria-selected="true"] * {',
-    '  color: ' + SAFFRON + ' !important; fill: ' + SAFFRON + ' !important; }',
+    '  color: ' + SAFFRON + ' !important; fill: ' + SAFFRON + ' !important; filter: drop-shadow(0 0 6px ' + saffron(0.55) + '); }',
 
-    // Feed filter chips (All, Music, ...).
+    // Glass chips; the selected one is a saffron gradient.
     'ytm-chip-cloud-chip-renderer .chip-container, yt-chip-cloud-chip-renderer #chip-container {',
-    '  background: ' + ivory(0.10) + ' !important; color: ' + IVORY + ' !important; }',
+    '  background: ' + ivory(0.08) + ' !important; color: ' + IVORY + ' !important; border: 1px solid ' + ivory(0.10) + ' !important;',
+    '  ' + GLASS + ' transition: transform .2s ' + EASE + ', background .2s ease; }',
+    'ytm-chip-cloud-chip-renderer .chip-container:active { transform: scale(.92); }',
     'ytm-chip-cloud-chip-renderer[selected] .chip-container, ytm-chip-cloud-chip-renderer .chip-container[aria-selected="true"],',
     'yt-chip-cloud-chip-renderer[selected] #chip-container {',
-    '  background: ' + SAFFRON + ' !important; color: ' + INK + ' !important; }',
+    '  background: linear-gradient(135deg, #FFC27A, ' + SAFFRON + ' 55%, #E07A12) !important; color: ' + INK + ' !important; border-color: transparent !important; }',
 
-    // Rounded, filmic thumbnails.
-    'ytm-thumbnail-cover, .media-item-thumbnail-container, .video-thumbnail-container-large,',
-    '.video-thumbnail-container-compact, yt-thumbnail-view-model, .shortsLockupViewModelHostThumbnailContainer {',
-    '  border-radius: 14px !important; overflow: hidden !important; }',
-    'img.video-thumbnail-img, ytm-thumbnail-cover img, yt-thumbnail-view-model img {',
-    '  filter: saturate(1.08) contrast(1.05) !important; }',
+    // Menus, sheets and dialogs as glass.
+    'ytm-menu-popup-renderer, bottom-sheet-container, ytm-bottom-sheet-renderer, .bottom-sheet-container, tp-yt-paper-dialog,',
+    'ytm-engagement-panel, .engagement-panel-container, ytm-dialog, .dialog-container {',
+    '  background: ' + umber(0.82) + ' !important; ' + GLASS + ' border: 1px solid ' + ivory(0.10) + ' !important; border-radius: 22px 22px 0 0 !important; }',
 
-    // Video progress bars and scrubber in saffron.
+    // Feed items: rise in; press in when touched.
+    ITEMS + ' { animation: sgRise .55s ' + EASE + ' backwards; transition: transform .18s ' + EASE + '; transform-origin: 50% 40%; }',
+    '@keyframes sgRise { from { opacity: 0; transform: translate3d(0,22px,0) scale(.97); } to { opacity: 1; transform: none; } }',
+    ITEMS.split(', ').map(function (s) { return s + ':active'; }).join(', ') + ' { transform: scale(.965); }',
+
+    // Thumbnails: rounded, filmic, softly lifted; scale in as they scroll into view.
+    THUMBS + ' { border-radius: 18px !important; overflow: hidden !important;',
+    '  box-shadow: 0 14px 30px -18px rgba(0,0,0,.9), 0 0 0 1px ' + ivory(0.06) + ' !important; }',
+    'img.video-thumbnail-img, ytm-thumbnail-cover img, yt-thumbnail-view-model img { filter: saturate(1.08) contrast(1.05) !important; }',
+    '@supports (animation-timeline: view()) {',
+    '  ' + THUMBS + ' { animation: sgView linear both; animation-timeline: view(); animation-range: entry 0% cover 28%; }',
+    '  @keyframes sgView { from { transform: scale(.92); opacity: .55; } to { transform: none; opacity: 1; } } }',
+
+    // Buttons: glass, saffron for the main action, press animation.
+    '.yt-spec-button-shape-next { transition: transform .18s ' + EASE + ' !important; }',
+    '.yt-spec-button-shape-next:active { transform: scale(.92) !important; }',
+    '.yt-spec-button-shape-next--tonal, .yt-spec-button-shape-next--outline { background: ' + ivory(0.10) + ' !important; ' + GLASS + ' }',
+    '.yt-spec-button-shape-next--filled.yt-spec-button-shape-next--call-to-action,',
+    '.yt-spec-button-shape-next--filled.yt-spec-button-shape-next--mono {',
+    '  background: linear-gradient(135deg, #FFC27A, ' + SAFFRON + ' 55%, #E07A12) !important; color: ' + INK + ' !important;',
+    '  box-shadow: 0 6px 18px -8px ' + saffron(0.8) + ' !important; }',
+
+    // Video progress bars and scrubber.
     '.ytp-play-progress, .ytp-swatch-background-color, .ytm-progress-bar-played, .progress-bar-played,',
     '.ytProgressBarLineProgressBarPlayed, .ytProgressBarLineProgressBarPlayedRefresh,',
     '.YtProgressBarLineProgressBarPlayed, .YtProgressBarLineProgressBarPlayedRefresh,',
     '.ytm-thumbnail-overlay-resume-playback-progress-renderer, .thumbnail-overlay-resume-playback-progress,',
     '.ytThumbnailOverlayProgressBarHostWatchedProgressBarSegment {',
-    '  background: ' + SAFFRON + ' !important; background-color: ' + SAFFRON + ' !important; }',
+    '  background: linear-gradient(90deg, #E07A12, ' + SAFFRON + ' 60%, #FFC27A) !important; box-shadow: 0 0 10px ' + saffron(0.6) + '; }',
     '.ytp-scrubber-button, .ytProgressBarPlayheadProgressBarPlayheadDot, .YtProgressBarPlayheadProgressBarPlayheadDot {',
-    '  background: ' + SAFFRON + ' !important; }',
-
-    // Primary buttons (Subscribe etc.).
-    '.yt-spec-button-shape-next--filled.yt-spec-button-shape-next--call-to-action,',
-    '.yt-spec-button-shape-next--filled.yt-spec-button-shape-next--mono {',
-    '  background: ' + SAFFRON + ' !important; color: ' + INK + ' !important; }',
+    '  background: ' + SAFFRON + ' !important; box-shadow: 0 0 0 4px ' + saffron(0.25) + ' !important; }',
 
     // Live badges and other red accents.
     '.badge-style-type-live-now, .ytm-badge-style-type-live-now, ytm-thumbnail-overlay-time-status-renderer[data-style="LIVE"] {',
     '  background: ' + SAFFRON + ' !important; color: ' + INK + ' !important; }',
 
-    '::selection { background: ' + saffron(0.35) + '; }'
+    // Touch ripple.
+    '.__sgRipple { position: fixed; z-index: 2147483646; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;',
+    '  pointer-events: none; background: radial-gradient(circle, ' + saffron(0.42) + ', ' + saffron(0) + ' 70%);',
+    '  animation: sgRipple .6s ' + EASE + ' forwards; }',
+    '@keyframes sgRipple { from { transform: scale(.4); opacity: 1; } to { transform: scale(7); opacity: 0; } }',
+
+    '::selection { background: ' + saffron(0.35) + '; }',
+    '@media (prefers-reduced-motion: reduce) { #__sgLiquid, ' + ITEMS + ' { animation: none !important; } }'
   ].join('\n');
 
   function forceDark() {
     var root = document.documentElement;
-    if (!root) return;
-    if (!root.hasAttribute('dark')) root.setAttribute('dark', '');
+    if (root && !root.hasAttribute('dark')) root.setAttribute('dark', '');
+  }
+
+  function addLiquid() {
+    if (!document.body || document.getElementById('__sgLiquid')) return;
+    var d = document.createElement('div');
+    d.id = '__sgLiquid';
+    document.body.insertBefore(d, document.body.firstChild);
   }
 
   function addStyle() {
     var parent = document.head || document.documentElement;
     if (!parent) { setTimeout(addStyle, 10); return; }
     forceDark();
-    if (document.getElementById('__ytThemeStyle')) return;
-    var s = document.createElement('style');
-    s.id = '__ytThemeStyle';
-    s.textContent = css;
-    parent.appendChild(s);
+    if (!document.getElementById('__ytThemeStyle')) {
+      var s = document.createElement('style');
+      s.id = '__ytThemeStyle';
+      s.textContent = css;
+      parent.appendChild(s);
+    }
+    addLiquid();
   }
 
   addStyle();
   document.addEventListener('DOMContentLoaded', addStyle);
-  // YouTube may rewrite the <html> attributes when it starts; keep dark mode on.
   try {
     new MutationObserver(forceDark).observe(document.documentElement, { attributes: true, attributeFilter: ['dark'] });
   } catch (e) {}
+
+  // :active styles need a touch listener on mobile.
+  document.addEventListener('touchstart', function () {}, { passive: true });
+
+  // Saffron ripple where the screen is touched (not over the playing video).
+  document.addEventListener('pointerdown', function (e) {
+    if (!document.body || (e.target && e.target.closest && e.target.closest('.html5-video-player, video'))) return;
+    var r = document.createElement('div');
+    r.className = '__sgRipple';
+    r.style.left = e.clientX + 'px';
+    r.style.top = e.clientY + 'px';
+    document.body.appendChild(r);
+    setTimeout(function () { r.remove(); }, 650);
+  }, { passive: true, capture: true });
+
+  // Top bar glass firms up as the page scrolls.
+  var ticking = false;
+  window.addEventListener('scroll', function () {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(function () {
+      ticking = false;
+      var f = Math.min(1, (window.scrollY || 0) / 160);
+      document.documentElement.style.setProperty('--sg-scroll', f.toFixed(2));
+    });
+  }, { passive: true });
 })();

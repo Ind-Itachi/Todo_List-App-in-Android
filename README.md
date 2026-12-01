@@ -14,13 +14,17 @@ video playing when the app is minimised or the phone is locked.
 
 ## Features
 - **YouTube's own interface, subscriptions only**: once signed in, the app opens YouTube's Home,
-  Shorts, Subscriptions and You tabs, but everything is filtered to channels you are subscribed
-  to: nothing else. The Home feed keeps only suggestions from your subscriptions; Shorts plays
-  only Shorts from your subscriptions (others are skipped). Search results, "up next" and end
-  screens are filtered the same way, and opening another channel's video or page shows a
-  "Not in your subscriptions" screen. The subscription list is re-read every time you open the app.
-- **Cinematic dark saffron theme**: four colours, used in the app and on YouTube's pages:
-  night ink `#0C0907`, smoked umber `#1E1610`, deep saffron `#FF9933`, temple ivory `#F4E8D4`.
+  Subscriptions and You tabs, filtered to channels you are subscribed to: nothing else. Home keeps
+  only suggestions from your subscriptions, drops community posts, surveys and empty shelves, and
+  mixes in the latest videos from your Subscriptions feed so it stays full of videos.
+- **Satsang Shorts player**: Shorts open in the app's own full-screen player with only Shorts from
+  your subscriptions (newest first, then recent ones from each channel, mixed). The next Short is
+  pre-loaded so swipes start instantly; the video moves with your finger; tap to pause, drag the
+  progress bar to seek, mute, open the channel; Shorts that can't play are dropped automatically.
+- **Liquid glass, cinematic dark saffron**: four colours (night ink `#0C0907`, smoked umber `#1E1610`,
+  deep saffron `#FF9933`, temple ivory `#F4E8D4`); a slowly drifting saffron light behind frosted-glass
+  bars, chips, menus and cards; feed items rise in and react to scrolling; everything presses in when
+  touched with a saffron ripple; pull down to refresh; animated loading screen.
 - **Can't sign in?** Google sometimes blocks sign-in inside apps. Use *Import your subscriptions file*:
   export *YouTube → subscriptions* from takeout.google.com, unzip it and pick `subscriptions.csv`.
 - **Search my channels**: the search box searches inside each of your channels only.
@@ -44,7 +48,8 @@ video playing when the app is minimised or the phone is locked.
 | `assets/background_play.js` | Makes `document.hidden` always `false`, blocks `visibilitychange`, and resumes the video if something pauses it while the app is in the background. Reports state to the app. |
 | `HomeScreen`, `ChannelStore`, `YouTubeScraper`, `TakeoutImport` | The channel grid, saved subscription list, per-channel search and the Takeout file import. |
 | `assets/subscriptions.js` | Reads the signed-in user's subscriptions (and recent subscription Shorts) with YouTube's own web API. |
-| `assets/theme.js` | Cinematic dark saffron colours for YouTube's pages. |
+| `assets/theme.js` | Liquid glass, cinematic dark saffron look and touch / scroll animations for YouTube's pages. |
+| `assets/shorts.html` | The app's Shorts player (subscriptions only, pre-loading, glass controls). |
 | `assets/channel_filter.js` | Removes other channels' videos from YouTube's data and blocks their pages / videos. |
 | `assets/adblock.js` + `isAdRequest()` | Strip ad data from YouTube's responses, skip leftover ads, hide ad elements, and block ad servers. |
 | `PlaybackService` | Foreground service (`mediaPlayback`) with a wake lock + Wi-Fi lock, media session, notification and audio focus. |

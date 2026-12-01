@@ -3,6 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?attr/selectableItemBackground"
+    android:stateListAnimator="@animator/press_scale"
     android:orientation="horizontal"
     android:paddingStart="16dp"
     android:paddingTop="8dp"

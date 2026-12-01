@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Shorts</title>
+<style>
+  :root {
+    --ink: #0C0907; --umber: #1E1610; --saffron: #FF9933; --ivory: #F4E8D4;
+    --ivory-2: rgba(244, 232, 212, .66); --glass: rgba(30, 22, 16, .42);
+    --edge: rgba(244, 232, 212, .14); --H: 100vh;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--ivory);
+    font-family: Roboto, "Segoe UI", Arial, sans-serif; user-select: none; -webkit-user-select: none; }
+
+  /* Liquid backdrop: slow drifting saffron light. */
+  #bg { position: fixed; inset: -30vmax; z-index: 0; pointer-events: none; will-change: transform;
+    background:
+      radial-gradient(38vmax 38vmax at 25% 25%, rgba(255,153,51,.20), transparent 62%),
+      radial-gradient(44vmax 44vmax at 78% 35%, rgba(140,70,20,.30), transparent 62%),
+      radial-gradient(50vmax 50vmax at 50% 82%, rgba(255,153,51,.10), transparent 62%), var(--ink);
+    animation: drift 26s ease-in-out infinite alternate; }
+  @keyframes drift { 0% { transform: translate3d(0,0,0) rotate(0); }
+    50% { transform: translate3d(4vmax,-3vmax,0) rotate(8deg); } 100% { transform: translate3d(-3vmax,4vmax,0) rotate(-6deg); } }
+
+  /* Swipe feed: one slide per Short, with its thumbnail. */
+  #feed { position: fixed; inset: 0; z-index: 1; overflow-y: scroll; scroll-snap-type: y mandatory;
+    overscroll-behavior: contain; scrollbar-width: none; }
+  #feed::-webkit-scrollbar { display: none; }
+  .slide { height: var(--H); scroll-snap-align: start; scroll-snap-stop: always; position: relative; overflow: hidden; }
+  .slide .thumb { position: absolute; inset: 0; background-size: cover; background-position: center;
+    transform: scale(1.06); filter: saturate(1.05); transition: transform .6s var(--ease); }
+  .slide.near .thumb { transform: scale(1.0); }
+  .slide::after { content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(12,9,7,.45) 0%, transparent 22%, transparent 62%, rgba(12,9,7,.85) 100%); }
+  .slide .shimmer { position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(244,232,212,.06) 50%, transparent 70%);
+    background-size: 200% 100%; animation: shimmer 1.6s linear infinite; }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* Video players: fixed on top, moved with the swipe. Touches go to the feed below. */
+  #stage { position: fixed; inset: 0; z-index: 2; pointer-events: none; will-change: transform; }
+  .player { position: absolute; inset: 0; opacity: 0; transition: opacity .22s ease; overflow: hidden; }
+  .player.show { opacity: 1; }
+  .player iframe { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; border: 0;
+    transform: translate(-50%, -50%) scale(var(--cover, 1)); }
+  #shade { position: fixed; inset: 0; z-index: 3; pointer-events: none;
+    background: linear-gradient(180deg, rgba(12,9,7,.40) 0%, transparent 18%, transparent 60%, rgba(12,9,7,.80) 100%); }
+
+  /* Liquid glass controls. */
+  .glass { background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid var(--edge); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 10px 30px -8px rgba(0,0,0,.55); }
+  .btn { width: 48px; height: 48px; border-radius: 24px; display: flex; align-items: center; justify-content: center;
+    color: var(--ivory); transition: transform .18s var(--ease), background .2s; pointer-events: auto; position: relative; overflow: hidden; }
+  .btn:active { transform: scale(.86); background: rgba(255,153,51,.28); }
+  .btn svg { width: 24px; height: 24px; fill: currentColor; }
+  #top { position: fixed; z-index: 5; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top) + 12px) 14px 0;
+    display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+  #title { font-weight: 600; font-size: 18px; letter-spacing: .3px; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+  #title b { color: var(--saffron); }
+  #side { position: fixed; z-index: 5; right: 12px; bottom: 150px; display: flex; flex-direction: column; gap: 14px; pointer-events: none; }
+  #info { position: fixed; z-index: 5; left: 12px; right: 72px; bottom: 34px; border-radius: 22px; padding: 12px 14px;
+    pointer-events: auto; transition: transform .35s var(--ease), opacity .35s var(--ease); }
+  #info.swap { transform: translateY(14px); opacity: 0; }
+  #chan { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+  #chan img { width: 32px; height: 32px; border-radius: 16px; object-fit: cover; background: var(--umber);
+    box-shadow: 0 0 0 2px rgba(255,153,51,.7); }
+  #chan span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #vtitle { margin-top: 6px; font-size: 14px; line-height: 1.35; color: var(--ivory-2);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* Progress: drag to seek. */
+  #bar { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; height: 22px; display: flex; align-items: flex-end; pointer-events: auto; }
+  #track { position: relative; width: 100%; height: 3px; background: rgba(244,232,212,.16); transition: height .2s var(--ease); }
+  #bar.drag #track { height: 6px; }
+  #fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 0 3px 3px 0;
+    background: linear-gradient(90deg, #E07A12, var(--saffron) 60%, #FFC27A); box-shadow: 0 0 12px rgba(255,153,51,.7); }
+
+  /* Center icon (play / pause pop) and spinner. */
+  #pop { position: fixed; z-index: 6; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 42px;
+    display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(.6); pointer-events: none; }
+  #pop svg { width: 40px; height: 40px; fill: var(--ivory); }
+  #pop.on { animation: pop .7s var(--ease) forwards; }
+  @keyframes pop { 0% { opacity: 0; transform: scale(.6); } 25% { opacity: 1; transform: scale(1.05); } 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
+  #spin { position: fixed; z-index: 6; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent 0 25%, var(--saffron)); -webkit-mask: radial-gradient(farthest-side, transparent 70%, #000 72%);
+    mask: radial-gradient(farthest-side, transparent 70%, #000 72%); animation: spin .9s linear infinite; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #spin.on { opacity: 1; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Touch ripple. */
+  .ripple { position: fixed; z-index: 9; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255,153,51,.45), rgba(255,153,51,0) 70%); animation: ripple .6s var(--ease) forwards; }
+  @keyframes ripple { from { transform: scale(.4); opacity: 1; } to { transform: scale(7); opacity: 0; } }
+
+  #toast { position: fixed; z-index: 8; left: 50%; bottom: 120px; transform: translate(-50%, 20px); opacity: 0;
+    padding: 10px 16px; border-radius: 18px; font-size: 14px; transition: all .3s var(--ease); pointer-events: none; white-space: nowrap; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+  #empty { position: fixed; z-index: 7; inset: 0; display: none; align-items: center; justify-content: center; padding: 28px; }
+  #empty .card { border-radius: 28px; padding: 26px 24px; text-align: center; max-width: 340px; }
+  #empty h2 { margin: 8px 0; font-size: 20px; }
+  #empty p { color: var(--ivory-2); margin: 0 0 18px; line-height: 1.4; }
+  #empty button { border: 0; border-radius: 22px; padding: 12px 26px; font-size: 16px; font-weight: 600; color: var(--ink);
+    background: linear-gradient(135deg, #FFC27A, var(--saffron) 55%, #E07A12); }
+  body.enter #feed { animation: enter .45s var(--ease) both; }
+  body.enter #ui { animation: fade .45s ease both; }
+  @keyframes enter { from { opacity: 0; transform: translateY(24px) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+</style>
+</head>
+<body class="enter">
+<div id="bg"></div>
+<div id="feed"></div>
+<div id="stage"><div class="player" id="pa"><div id="pa-x"></div></div><div class="player" id="pb"><div id="pb-x"></div></div></div>
+<div id="shade"></div>
+<div id="ui">
+  <div id="top">
+    <div class="btn glass" id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></div>
+    <div id="title"><b>Satsang</b> Shorts</div>
+    <div class="btn glass" id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path id="mute-icon" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.47 4.47 0 0016.5 12zM14 3.23v2.06a7 7 0 010 13.42v2.06A9 9 0 0014 3.23z"/></svg></div>
+  </div>
+  <div id="side">
+    <div class="btn glass" id="play" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path id="play-icon" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></div>
+    <div class="btn glass" id="next" aria-label="Next Short"><svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></div>
+  </div>
+  <div id="info" class="glass">
+    <div id="chan"><img id="avatar" alt=""><span id="cname"></span></div>
+    <div id="vtitle"></div>
+  </div>
+  <div id="bar"><div id="track"><div id="fill"></div></div></div>
+</div>
+<div id="pop" class="glass"><svg viewBox="0 0 24 24"><path id="pop-icon" d="M8 5v14l11-7z"/></svg></div>
+<div id="spin"></div>
+<div id="toast" class="glass"></div>
+<div id="empty"><div class="card glass"><div style="font-size:40px">&#x1F3AC;</div>
+  <h2>No Shorts yet</h2><p>There are no Shorts from your subscribed channels right now.</p>
+  <button id="empty-home">Back to Home</button></div></div>
+
+<script>/*__SUBSCRIPTIONS_JS__*/</script>
+<script>
+(function () {
+  'use strict';
+  var START_ID = /*__START_ID__*/null;
+  var PLAY = 'M8 5v14l11-7z', PAUSE = 'M6 19h4V5H6v14zm8-14v14h4V5h-4z';
+  var SOUND = 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.47 4.47 0 0016.5 12zM14 3.23v2.06a7 7 0 010 13.42v2.06A9 9 0 0014 3.23z';
+  var MUTED = 'M16.5 12A4.5 4.5 0 0014 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0021 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 003.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z';
+  var $ = function (id) { return document.getElementById(id); };
+  var bridge = window.YTBridge || {};
+  function call(name) {
+    try { return bridge[name] ? bridge[name].apply(bridge, Array.prototype.slice.call(arguments, 1)) : undefined; } catch (e) { return undefined; }
+  }
+
+  // ---- State ----------------------------------------------------------------
+  var items = [];          // {id, title, channelId, channelName, avatar}
+  var byId = {};
+  var bad = {};            // ids that can't play here
+  var current = -1;
+  var H = window.innerHeight;
+  var feed = $('feed'), stage = $('stage');
+  var muted = false;
+  try { muted = localStorage.getItem('__ytUserMuted') === '1'; } catch (e) {}
+
+  var channels = [];
+  try { channels = JSON.parse(call('channelsJson') || '[]'); } catch (e) {}
+  var channelById = {}, channelByName = {};
+  channels.forEach(function (c) { channelById[c.id] = c; channelByName[(c.name || '').toLowerCase()] = c; });
+
+  // ---- Feed slides -------------------------------------------------------------
+  function thumbUrl(id) { return 'https://i.ytimg.com/vi/' + id + '/oardefault.jpg'; }
+  function addItems(list) {
+    var added = 0;
+    list.forEach(function (it) {
+      if (!it || !it.id || byId[it.id] || bad[it.id]) return;
+      byId[it.id] = it;
+      items.push(it);
+      var s = document.createElement('div');
+      s.className = 'slide';
+      s.dataset.index = String(items.length - 1);
+      s.dataset.id = it.id;
+      s.innerHTML = '<div class="thumb"></div><div class="shimmer"></div>';
+      feed.appendChild(s);
+      added++;
+    });
+    if (added) {
+      $('empty').style.display = 'none';
+      saveList();
+      if (current < 0) activate(0);
+      else { lazyThumbs(); preload(); }
+    }
+    return added;
+  }
+  function lazyThumbs() {
+    var slides = feed.children;
+    for (var i = Math.max(0, current - 2); i <= Math.min(slides.length - 1, current + 3); i++) {
+      var s = slides[i], t = s.firstChild;
+      if (!s.dataset.loaded) {
+        s.dataset.loaded = '1';
+        var id = items[i].id, img = new Image();
+        img.onload = function (t, s) { return function () { if (this.naturalWidth <= 120) this.onerror(); else { t.style.backgroundImage = 'url(' + this.src + ')'; s.querySelector('.shimmer') && s.querySelector('.shimmer').remove(); } }; }(t, s);
+        img.onerror = function (t, s, id) { return function () { t.style.backgroundImage = 'url(https://i.ytimg.com/vi/' + id + '/hqdefault.jpg)'; s.querySelector('.shimmer') && s.querySelector('.shimmer').remove(); }; }(t, s, id);
+        img.src = thumbUrl(id);
+      }
+      s.classList.toggle('near', i === current);
+    }
+  }
+  function sizeSlides() {
+    H = window.innerHeight;
+    document.documentElement.style.setProperty('--H', H + 'px');
+    // Scale the 9:16 video so it fills the screen (crops a little at the sides).
+    var ratio = window.innerWidth / H, cover = ratio < 9 / 16 ? (9 / 16) / ratio : ratio / (9 / 16);
+    document.documentElement.style.setProperty('--cover', String(Math.min(cover, 1.35)));
+    if (current >= 0) feed.scrollTop = current * H;
+  }
+  window.addEventListener('resize', sizeSlides);
+  sizeSlides();
+
+  function saveList() {
+    try { sessionStorage.setItem('__ytShortsList', JSON.stringify({ at: Date.now(), items: items.slice(0, 200) })); } catch (e) {}
+  }
+
+  // ---- Players: one plays, the other quietly prepares the next Short -------------
+  var players = [], ready = 0, apiReady = false;
+  function makePlayer(slot) {
+    var p = { slot: slot, el: $(slot), id: null, ready: false, role: 'idle', yt: null, primed: false };
+    p.yt = new YT.Player(slot + '-x', {
+      width: '100%', height: '100%',
+      host: 'https://www.youtube.com',
+      playerVars: { autoplay: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1,
+        playsinline: 1, rel: 0, origin: location.origin },
+      events: {
+        onReady: function () { p.ready = true; if (++ready === 2) { apiReady = true; if (current >= 0) activate(current, true); } },
+        onStateChange: function (e) { onState(p, e.data); },
+        onError: function (e) { onError(p, e.data); }
+      }
+    });
+    return p;
+  }
+  window.onYouTubeIframeAPIReady = function () { players = [makePlayer('pa'), makePlayer('pb')]; };
+
+  function activePlayer() { for (var i = 0; i < players.length; i++) if (players[i].role === 'active') return players[i]; return null; }
+  function otherPlayer(p) { return players[0] === p ? players[1] : players[0]; }
+
+  var spinTimer = null;
+  function spinner(on) {
+    clearTimeout(spinTimer);
+    if (on) spinTimer = setTimeout(function () { $('spin').classList.add('on'); }, 350);
+    else $('spin').classList.remove('on');
+  }
+
+  function onState(p, s) {
+    if (p.role === 'preload') {
+      // Muted warm-up: stop at the start once it can play.
+      if (s === YT.PlayerState.PLAYING) { p.yt.pauseVideo(); p.yt.seekTo(0, true); p.primed = true; }
+      return;
+    }
+    if (p.role !== 'active') return;
+    if (s === YT.PlayerState.PLAYING) {
+      p.el.classList.add('show');
+      spinner(false);
+      setPlayIcon(true);
+      report(true);
+    } else if (s === YT.PlayerState.BUFFERING || s === YT.PlayerState.UNSTARTED) {
+      spinner(true);
+    } else if (s === YT.PlayerState.ENDED) {
+      p.yt.seekTo(0, true); p.yt.playVideo(); // loop, like YouTube Shorts
+    } else if (s === YT.PlayerState.PAUSED) {
+      spinner(false);
+      setPlayIcon(false);
+      report(false);
+    }
+  }
+
+  /** Takes a Short that can't play out of the feed; the next one slides into its place. */
+  function removeItem(idx) {
+    var it = items[idx];
+    if (!it) return;
+    bad[it.id] = true;
+    items.splice(idx, 1);
+    var slide = feed.children[idx];
+    if (slide) slide.remove();
+    for (var i = idx; i < feed.children.length; i++) feed.children[i].dataset.index = String(i);
+    if (idx < current) { current--; feed.scrollTop = current * H; }
+    saveList();
+  }
+
+  function onError(p, code) {
+    var id = p.id;
+    p.id = null;
+    p.primed = false;
+    if (!id) return;
+    var idx = -1;
+    for (var i = 0; i < items.length; i++) if (items[i].id === id) { idx = i; break; }
+    if (p.role === 'active') {
+      toast("This Short can't play here — skipping");
+      spinner(false);
+      p.el.classList.remove('show');
+      if (idx >= 0) removeItem(idx);
+      if (!items.length) { $('empty').style.display = 'flex'; return; }
+      var next = Math.min(idx < 0 ? current : idx, items.length - 1);
+      feed.scrollTop = next * H;
+      activate(next, true);
+      if (items.length - next < 5) loadMore();
+    } else {
+      if (idx >= 0) removeItem(idx);
+      p.role = 'idle';
+      setTimeout(preload, 100);
+    }
+  }
+
+  function startActive(p, id) {
+    p.role = 'active';
+    p.el.style.zIndex = '2';
+    if (muted) p.yt.mute(); else p.yt.unMute();
+    p.yt.setVolume(100);
+    if (p.id === id && p.primed) {
+      p.yt.seekTo(0, true);
+      p.yt.playVideo();
+    } else {
+      p.el.classList.remove('show');
+      p.id = id;
+      p.primed = false;
+      p.yt.loadVideoById({ videoId: id, startSeconds: 0 });
+    }
+    spinner(true);
+  }
+
+  function preload() {
+    if (!apiReady) return;
+    var act = activePlayer(), pre = act ? otherPlayer(act) : null;
+    if (!pre) return;
+    var nextIdx = current + 1;
+    while (nextIdx < items.length && bad[items[nextIdx].id]) nextIdx++;
+    if (nextIdx >= items.length) return;
+    var id = items[nextIdx].id;
+    if (pre.id === id) return;
+    pre.role = 'preload';
+    pre.el.classList.remove('show');
+    pre.el.style.zIndex = '1';
+    pre.id = id;
+    pre.primed = false;
+    pre.yt.mute();
+    pre.yt.loadVideoById({ videoId: id, startSeconds: 0 });
+  }
+
+  // ---- Moving between Shorts -----------------------------------------------------
+  function activate(idx, force) {
+    if (idx < 0 || idx >= items.length) return;
+    if (idx === current && !force) return;
+    var changed = idx !== current;
+    current = idx;
+    stage.style.transform = 'translate3d(0,0,0)';
+    lazyThumbs();
+    showInfo(items[idx]);
+    if (changed) call('haptic');
+    if (initDone && items.length - idx < 5) loadMore();
+    if (!apiReady) return;
+
+    var id = items[idx].id;
+    var act = activePlayer();
+    var target = null;
+    players.forEach(function (p) { if (p.id === id) target = p; });
+    if (!target) target = act ? otherPlayer(act) : players[0];
+    players.forEach(function (p) {
+      if (p !== target) { p.role = 'idle'; p.el.classList.remove('show'); try { p.yt.pauseVideo(); } catch (e) {} }
+    });
+    startActive(target, id);
+    if (target.primed) target.el.classList.add('show');
+    setTimeout(preload, 400);
+  }
+
+  function goTo(idx) {
+    if (idx < 0 || idx >= items.length) return;
+    feed.scrollTo({ top: idx * H, behavior: 'smooth' });
+  }
+
+  // The video moves with the slide while swiping; settles on the snapped slide.
+  var rafPending = false, settleTimer = null;
+  feed.addEventListener('scroll', function () {
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(function () {
+        rafPending = false;
+        if (current >= 0) stage.style.transform = 'translate3d(0,' + (current * H - feed.scrollTop) + 'px,0)';
+      });
+    }
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settle, 140);
+  }, { passive: true });
+  feed.addEventListener('scrollend', settle);
+  function settle() {
+    clearTimeout(settleTimer);
+    var idx = Math.round(feed.scrollTop / H);
+    if (Math.abs(feed.scrollTop - idx * H) > 2) return; // still snapping
+    if (idx >= 0 && idx < items.length && bad[items[idx].id] && idx !== current) {
+      goTo(idx + (idx > current ? 1 : -1));
+      return;
+    }
+    if (idx !== current) activate(idx);
+    else stage.style.transform = 'translate3d(0,0,0)';
+  }
+
+  // ---- Controls -----------------------------------------------------------------
+  function setPlayIcon(playing) { $('play-icon').setAttribute('d', playing ? PAUSE : PLAY); }
+  function popIcon(path) {
+    var pop = $('pop');
+    $('pop-icon').setAttribute('d', path);
+    pop.classList.remove('on'); void pop.offsetWidth; pop.classList.add('on');
+  }
+  function togglePlay() {
+    var p = activePlayer();
+    if (!p) return;
+    if (p.yt.getPlayerState() === YT.PlayerState.PLAYING) { p.yt.pauseVideo(); popIcon(PAUSE); }
+    else { p.yt.playVideo(); popIcon(PLAY); }
+    call('haptic');
+  }
+  function setMuted(m) {
+    muted = m;
+    try { localStorage.setItem('__ytUserMuted', m ? '1' : '0'); } catch (e) {}
+    $('mute-icon').setAttribute('d', m ? MUTED : SOUND);
+    var p = activePlayer();
+    if (p) { if (m) p.yt.mute(); else { p.yt.unMute(); p.yt.setVolume(100); } }
+  }
+  feed.addEventListener('click', togglePlay);
+  $('play').addEventListener('click', togglePlay);
+  $('next').addEventListener('click', function () { goTo(current + 1); });
+  $('mute').addEventListener('click', function () { setMuted(!muted); call('haptic'); });
+  $('back').addEventListener('click', function () { call('closeShorts'); });
+  $('empty-home').addEventListener('click', function () { call('closeShorts'); });
+  $('chan').addEventListener('click', function () {
+    var it = items[current];
+    if (it && it.channelId) call('openChannel', it.channelId);
+  });
+  setMuted(muted);
+
+  // Drag the progress bar to seek.
+  (function () {
+    var bar = $('bar'), dragging = false;
+    function seekTo(x) {
+      var p = activePlayer();
+      if (!p) return;
+      var d = p.yt.getDuration ? p.yt.getDuration() : 0;
+      var f = Math.max(0, Math.min(1, x / window.innerWidth));
+      $('fill').style.width = (f * 100) + '%';
+      if (d) p.yt.seekTo(f * d, true);
+    }
+    bar.addEventListener('pointerdown', function (e) { dragging = true; bar.classList.add('drag'); bar.setPointerCapture(e.pointerId); seekTo(e.clientX); });
+    bar.addEventListener('pointermove', function (e) { if (dragging) seekTo(e.clientX); });
+    bar.addEventListener('pointerup', function () { dragging = false; bar.classList.remove('drag'); });
+    setInterval(function () {
+      if (dragging) return;
+      var p = activePlayer();
+      if (!p || !p.yt.getDuration) return;
+      var d = p.yt.getDuration(), t = p.yt.getCurrentTime();
+      $('fill').style.width = d ? (t / d * 100) + '%' : '0';
+    }, 200);
+  })();
+
+  // Saffron ripple wherever the screen is touched.
+  document.addEventListener('pointerdown', function (e) {
+    var r = document.createElement('div');
+    r.className = 'ripple';
+    r.style.left = e.clientX + 'px';
+    r.style.top = e.clientY + 'px';
+    document.body.appendChild(r);
+    setTimeout(function () { r.remove(); }, 650);
+  }, { passive: true });
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('on'); }, 2200);
+  }
+
+  function showInfo(it) {
+    var info = $('info');
+    info.classList.add('swap');
+    setTimeout(function () {
+      var ch = (it.channelId && channelById[it.channelId]) || null;
+      $('cname').textContent = it.channelName || (ch && ch.name) || '';
+      var av = it.avatar || (ch && ch.avatar) || '';
+      $('avatar').style.display = av ? '' : 'none';
+      if (av) $('avatar').src = av;
+      $('vtitle').textContent = it.title || '';
+      info.classList.remove('swap');
+    }, 160);
+  }
+
+  // Fill in channel / title from the player when the list didn't have them.
+  setInterval(function () {
+    var p = activePlayer(), it = items[current];
+    if (!p || !it || !p.yt.getVideoData) return;
+    var vd = p.yt.getVideoData();
+    if (!vd || vd.video_id !== it.id) return;
+    var changed = false;
+    if (!it.title && vd.title) { it.title = vd.title; changed = true; }
+    if (!it.channelName && vd.author) {
+      it.channelName = vd.author;
+      var ch = channelByName[vd.author.toLowerCase()];
+      if (ch) { it.channelId = ch.id; it.avatar = ch.avatar; }
+      changed = true;
+    }
+    if (changed) showInfo(it);
+  }, 700);
+
+  function report(playing) {
+    var p = activePlayer(), it = items[current];
+    if (!p || !it) return;
+    try {
+      bridge.onState(playing, p.yt.getCurrentTime() || 0, p.yt.getDuration() || 0,
+        it.title || 'Shorts', it.id);
+    } catch (e) {}
+  }
+
+  // Notification / lock-screen controls (called by the app).
+  window.__shorts = {
+    play: function () { var p = activePlayer(); if (p) p.yt.playVideo(); },
+    pause: function () { var p = activePlayer(); if (p) p.yt.pauseVideo(); },
+    seekBy: function (s) { var p = activePlayer(); if (p) p.yt.seekTo(Math.max(0, p.yt.getCurrentTime() + s), true); },
+    seekTo: function (s) { var p = activePlayer(); if (p) p.yt.seekTo(s, true); }
+  };
+
+  // ---- Loading the list of Shorts -----------------------------------------------
+  var loading = false, channelQueue = null, initDone = false;
+  function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+
+  async function loadMore() {
+    if (loading || !window.__ytSubs) return;
+    loading = true;
+    try {
+      if (channelQueue === null) channelQueue = shuffle(channels.slice());
+      while (channelQueue.length) {
+        var batch = channelQueue.splice(0, 4);
+        var results = await Promise.all(batch.map(function (c) { return window.__ytSubs.channelShorts(c.id); }));
+        // Mix: newest few from each channel, alternating channels.
+        var mixed = [];
+        for (var r = 0; r < 5; r++) {
+          results.forEach(function (list, i) {
+            var s = list[r];
+            if (s) mixed.push({ id: s.id, title: s.title, channelId: batch[i].id, channelName: batch[i].name, avatar: batch[i].avatar });
+          });
+        }
+        if (addItems(mixed)) break; // got some: stop until more are needed
+      }
+    } finally {
+      loading = false;
+      if (!items.length && channelQueue && !channelQueue.length) $('empty').style.display = 'flex';
+    }
+  }
+
+  async function init() {
+    if (START_ID) addItems([{ id: START_ID }]);
+    // Instant start from the list shown last time (if recent).
+    try {
+      var cached = JSON.parse(sessionStorage.getItem('__ytShortsList') || 'null');
+      if (cached && Date.now() - cached.at < 15 * 60 * 1000) addItems(shuffle(cached.items.slice()).slice(0, 30));
+    } catch (e) {}
+    if (window.__ytSubs) {
+      var fresh = await window.__ytSubs.subscriptionShorts();
+      addItems(fresh.map(function (s) { return { id: s.id, title: s.title }; }));
+    }
+    // Shorts seen in the Subscriptions feed / channel pages earlier.
+    try { addItems(JSON.parse(sessionStorage.getItem('__ytSubShorts') || '[]').map(function (id) { return { id: id }; })); } catch (e) {}
+    await loadMore();
+    if (!items.length) await loadMore();
+    initDone = true;
+    if (!items.length) $('empty').style.display = 'flex';
+    else preload();
+  }
+
+  setTimeout(function () { document.body.classList.remove('enter'); }, 600);
+  init();
+})();
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>

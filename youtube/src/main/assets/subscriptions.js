@@ -14,12 +14,27 @@
 
   function parse(text) { return (window.__ytRawParse || JSON.parse)(text); }
 
-  function cfg(key) {
+  // YouTube's page settings (ytcfg). Pages without them (the app's Shorts player)
+  // use the copy saved from the last YouTube page.
+  var CTX_KEYS = ['INNERTUBE_CONTEXT', 'INNERTUBE_API_KEY', 'INNERTUBE_CONTEXT_CLIENT_NAME',
+    'INNERTUBE_CONTEXT_CLIENT_VERSION', 'LOGGED_IN'];
+  function liveCfg(key) {
     try {
       if (window.ytcfg && typeof ytcfg.get === 'function') return ytcfg.get(key);
       if (window.ytcfg && ytcfg.data_) return ytcfg.data_[key];
     } catch (e) {}
     return undefined;
+  }
+  function cfg(key) {
+    var v = liveCfg(key);
+    if (v !== undefined) return v;
+    try { return (JSON.parse(localStorage.getItem('__ytCtx') || '{}'))[key]; } catch (e) { return undefined; }
+  }
+  function saveCfg() {
+    if (!liveCfg('INNERTUBE_CONTEXT')) return;
+    var o = {};
+    CTX_KEYS.forEach(function (k) { o[k] = liveCfg(k); });
+    try { localStorage.setItem('__ytCtx', JSON.stringify(o)); } catch (e) {}
   }
 
   function cookie(name) {
@@ -56,7 +71,7 @@
   async function call(endpoint, body) {
     var key = cfg('INNERTUBE_API_KEY');
     var url = '/youtubei/v1/' + endpoint + '?prettyPrint=false' + (key ? '&key=' + encodeURIComponent(key) : '');
-    body.context = cfg('INNERTUBE_CONTEXT') || { client: { clientName: 'MWEB', clientVersion: '2.20241120.01.00', hl: 'en' } };
+    body.context = cfg('INNERTUBE_CONTEXT') || { client: { clientName: 'MWEB', clientVersion: '2.20251201.01.00', hl: 'en' } };
     var res = await fetch(url, {
       method: 'POST', credentials: 'include', headers: await headers(), body: JSON.stringify(body)
     });
@@ -147,38 +162,95 @@
     }
   }
 
-  // ---- Shorts from subscribed channels --------------------------------------
-  // Reads the Subscriptions feed (which YouTube limits to subscribed channels) and
-  // records its Shorts, so the Shorts tab can play only those (channel_filter.js).
-  function shortIds(o, out, tokens, depth) {
+  // ---- Subscriptions feed: recent Shorts + recent videos -------------------
+  // Shorts go to channel_filter.js (window.__ytShorts); videos are cached in
+  // localStorage so the Home feed can mix them in (channel_filter.js).
+  var VIDEO_KEYS = ['videoWithContextRenderer', 'videoRenderer', 'compactVideoRenderer', 'gridVideoRenderer'];
+
+  function walkFeed(o, shorts, videos, tokens, depth) {
     if (!o || typeof o !== 'object' || depth > 80) return;
     if (Array.isArray(o)) {
-      for (var i = 0; i < o.length; i++) shortIds(o[i], out, tokens, depth + 1);
+      for (var i = 0; i < o.length; i++) walkFeed(o[i], shorts, videos, tokens, depth + 1);
       return;
     }
-    if (o.reelWatchEndpoint && typeof o.reelWatchEndpoint.videoId === 'string') out.push(o.reelWatchEndpoint.videoId);
+    if (o.reelWatchEndpoint && typeof o.reelWatchEndpoint.videoId === 'string') shorts.push(o.reelWatchEndpoint.videoId);
     if (o.continuationCommand && o.continuationCommand.token) tokens.push(o.continuationCommand.token);
+    if (o.richItemRenderer && o.richItemRenderer.content) {
+      var c = o.richItemRenderer.content;
+      for (var v = 0; v < VIDEO_KEYS.length; v++) {
+        if (c[VIDEO_KEYS[v]] && c[VIDEO_KEYS[v]].videoId) { videos.push(o); break; }
+      }
+      if (c.lockupViewModel && c.lockupViewModel.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') videos.push(o);
+    }
     for (var k in o) {
-      if (Object.prototype.hasOwnProperty.call(o, k) && o[k] && typeof o[k] === 'object') shortIds(o[k], out, tokens, depth + 1);
+      if (Object.prototype.hasOwnProperty.call(o, k) && o[k] && typeof o[k] === 'object') walkFeed(o[k], shorts, videos, tokens, depth + 1);
     }
   }
 
-  var SHORTS_AT = '__ytSubShortsAt';
-  async function loadShorts(force) {
+  var FEED_AT = '__ytSubShortsAt';
+  async function loadFeed(force) {
     try {
-      if (!window.__ytShorts || !sapisid() || cfg('LOGGED_IN') === false) return;
-      var last = Number(sessionStorage.getItem(SHORTS_AT) || 0);
+      if (!sapisid() || cfg('LOGGED_IN') === false) return;
+      var last = Number(sessionStorage.getItem(FEED_AT) || 0);
       if (!force && Date.now() - last < 10 * 60 * 1000) return;
-      sessionStorage.setItem(SHORTS_AT, String(Date.now()));
-      var ids = [], tokens = [];
-      shortIds(await call('browse', { browseId: 'FEsubscriptions' }), ids, tokens, 0);
+      sessionStorage.setItem(FEED_AT, String(Date.now()));
+      var shorts = [], videos = [], tokens = [];
+      walkFeed(await call('browse', { browseId: 'FEsubscriptions' }), shorts, videos, tokens, 0);
       for (var page = 0; page < 2 && tokens.length; page++) {
         var token = tokens[0];
         tokens = [];
-        shortIds(await call('browse', { continuation: token }), ids, tokens, 0);
+        walkFeed(await call('browse', { continuation: token }), shorts, videos, tokens, 0);
       }
-      window.__ytShorts.add(ids);
+      if (window.__ytShorts) window.__ytShorts.add(shorts);
+      if (videos.length) {
+        var json = JSON.stringify({ at: Date.now(), items: videos.slice(0, 60) });
+        if (json.length < 1500000) {
+          var hadFeed = !!localStorage.getItem('__ytSubFeed');
+          localStorage.setItem('__ytSubFeed', json);
+          // First run: the Home feed was drawn without these; redraw it once.
+          if (!hadFeed && location.pathname === '/' && !sessionStorage.getItem('__ytHomeRedrawn')) {
+            sessionStorage.setItem('__ytHomeRedrawn', '1');
+            location.reload();
+          }
+        }
+      }
     } catch (e) {}
+  }
+
+  // ---- Shorts for the app's Shorts player (shorts.html) ---------------------
+  function textOf(t) { return text(t); }
+
+  /** Shorts found in some data: [{id, title}] (newest first, as YouTube lists them). */
+  function shortsIn(o) {
+    var out = [], seen = {};
+    (function walk(x, d) {
+      if (!x || typeof x !== 'object' || d > 80) return;
+      if (Array.isArray(x)) { for (var i = 0; i < x.length; i++) walk(x[i], d + 1); return; }
+      var id = null, title = '';
+      if (x.shortsLockupViewModel) {
+        var s = x.shortsLockupViewModel;
+        var ep = s.onTap && s.onTap.innertubeCommand && s.onTap.innertubeCommand.reelWatchEndpoint;
+        id = ep && ep.videoId;
+        title = (s.overlayMetadata && s.overlayMetadata.primaryText && s.overlayMetadata.primaryText.content) || s.accessibilityText || '';
+      } else if (x.reelItemRenderer) {
+        id = x.reelItemRenderer.videoId;
+        title = textOf(x.reelItemRenderer.headline);
+      }
+      if (id && !seen[id]) { seen[id] = 1; out.push({ id: id, title: title }); return; }
+      for (var k in x) if (Object.prototype.hasOwnProperty.call(x, k) && x[k] && typeof x[k] === 'object') walk(x[k], d + 1);
+    })(o, 0);
+    return out;
+  }
+
+  // "Shorts" tab of a channel page.
+  var SHORTS_TAB_PARAMS = 'EgZzaG9ydHPyBgUKA5oBAA==';
+  async function channelShorts(channelId) {
+    try { return shortsIn(await call('browse', { browseId: channelId, params: SHORTS_TAB_PARAMS })); }
+    catch (e) { return []; }
+  }
+  async function subscriptionShorts() {
+    try { return shortsIn(await call('browse', { browseId: 'FEsubscriptions' })); }
+    catch (e) { return []; }
   }
 
   function whenReady(fn) {
@@ -188,10 +260,13 @@
       else setTimeout(wait, 250);
     })();
   }
-  whenReady(function () { loadShorts(false); });
+  if (location.pathname !== '/satsang-shorts') whenReady(function () { saveCfg(); loadFeed(false); });
 
   window.__ytSubs = {
-    sync: function () { sync(); loadShorts(true); return true; },
-    loadShorts: loadShorts
+    sync: function () { sync(); loadFeed(true); return true; },
+    loadFeed: loadFeed,
+    channelShorts: channelShorts,
+    subscriptionShorts: subscriptionShorts,
+    signedIn: function () { return !!sapisid(); }
   };
 })();

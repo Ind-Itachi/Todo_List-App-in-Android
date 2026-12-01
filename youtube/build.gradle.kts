@@ -35,4 +35,5 @@ dependencies {
     implementation(libs.core)
     implementation(libs.webkit)
     implementation(libs.media)
+    implementation(libs.swiperefreshlayout)
 }

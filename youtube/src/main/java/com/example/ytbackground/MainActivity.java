@@ -13,7 +13,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -33,6 +39,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -83,6 +90,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             + Uri.encode("https://m.youtube.com/feed/channels"));
     /** YouTube's own Home tab: the app's main screen when signed in. */
     private static final String YOUTUBE_HOME = "https://m.youtube.com/";
+    /** Address the Shorts player page runs at (so it can use the YouTube login). */
+    private static final String SHORTS_URL = "https://m.youtube.com/satsang-shorts";
     /** A light YouTube page to run the subscription reader in. */
     private static final String SYNC_PAGE_URL = "https://m.youtube.com/feed/channels";
     private static final long AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000L;
@@ -94,6 +103,13 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     };
 
     private BackgroundWebView webView;
+    /** The app's Shorts player (shorts.html), shown over YouTube's pages. */
+    private BackgroundWebView shortsWebView;
+    private View shortsPane;
+    private boolean shortsOpen;
+    private SwipeRefreshLayout refresh;
+    private View loadingOverlay;
+    private ObjectAnimator logoPulse;
     private ProgressBar progressBar;
     private FrameLayout fullscreenContainer;
     private View customView;
@@ -127,6 +143,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         setContentView(R.layout.activity_main);
 
         webView = findViewById(R.id.webView);
+        shortsWebView = findViewById(R.id.shortsWebView);
+        shortsPane = findViewById(R.id.shortsPane);
+        refresh = findViewById(R.id.refresh);
+        loadingOverlay = findViewById(R.id.loadingOverlay);
+        startLoadingAnimation();
         progressBar = findViewById(R.id.progress);
         fullscreenContainer = findViewById(R.id.fullscreenContainer);
 
@@ -136,7 +157,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         injectScript = readAsset("theme.js") + "\n" + readAsset("adblock.js")
                 + "\n" + readAsset("channel_filter.js") + "\n" + readAsset("background_play.js")
                 + "\n" + readAsset("subscriptions.js");
-        setupWebView();
+        setupWebView(webView, false);
+        setupWebView(shortsWebView, true);
+        setupPullToRefresh();
         PlaybackService.setController(this);
 
         home = new HomeScreen(this, findViewById(R.id.root), this);
@@ -148,6 +171,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             public void handleOnBackPressed() {
                 if (customView != null) {
                     exitFullscreen();
+                } else if (shortsOpen) {
+                    closeShorts();
                 } else if (home.isVisible()) {
                     // Keep the app (and any video) alive instead of closing it.
                     if (!home.onBack()) moveTaskToBack(true);
@@ -168,6 +193,10 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         if (url != null) openUrl(url);
         else showHome();
         updateChrome();
+        // The app's own home screen is ready at once; YouTube's pages hide the
+        // loading screen when they are mostly drawn (or after a few seconds).
+        if (url == null && !isSignedIn()) dismissLoading();
+        else mainHandler.postDelayed(this::dismissLoading, 8000);
 
         // Pick up channels subscribed to since last time.
         if (isSignedIn()) syncSubscriptions();
@@ -200,7 +229,107 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             }
         } else {
             home.show();
+            dismissLoading();
         }
+    }
+
+    // ------------------------------------------------------------------ loading screen
+
+    private void startLoadingAnimation() {
+        View logo = findViewById(R.id.loadingLogo);
+        logoPulse = ObjectAnimator.ofPropertyValuesHolder(logo,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 0.94f, 1.06f),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.94f, 1.06f),
+                android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, 0.8f, 1f));
+        logoPulse.setDuration(900);
+        logoPulse.setRepeatMode(ValueAnimator.REVERSE);
+        logoPulse.setRepeatCount(ValueAnimator.INFINITE);
+        logoPulse.start();
+    }
+
+    private void dismissLoading() {
+        if (loadingOverlay == null || loadingOverlay.getVisibility() != View.VISIBLE
+                || loadingOverlay.getTag() != null) return;
+        loadingOverlay.setTag("closing");
+        loadingOverlay.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(380)
+                .setInterpolator(new DecelerateInterpolator())
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        loadingOverlay.setVisibility(View.GONE);
+                        if (logoPulse != null) logoPulse.cancel();
+                    }
+                });
+    }
+
+    // ------------------------------------------------------------------ pull to refresh
+
+    private void setupPullToRefresh() {
+        refresh.setColorSchemeResources(R.color.deep_saffron);
+        refresh.setProgressBackgroundColorSchemeResource(R.color.smoked_umber);
+        refresh.setOnRefreshListener(() -> {
+            webView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            webView.reload();
+            mainHandler.postDelayed(() -> refresh.setRefreshing(false), 6000);
+        });
+        refresh.setEnabled(false);
+    }
+
+    /** Pull-to-refresh only on feed-like pages (not while watching, where it would get in the way). */
+    private void updatePullToRefresh(@Nullable String url) {
+        boolean on = false;
+        if (url != null && isYouTubeUrl(url)) {
+            String path = Uri.parse(url).getPath();
+            if (path == null) path = "";
+            on = path.isEmpty() || path.equals("/") || path.startsWith("/feed") || path.startsWith("/@")
+                    || path.startsWith("/channel/") || path.startsWith("/c/") || path.startsWith("/user/")
+                    || path.startsWith("/results") || path.startsWith("/playlist");
+        }
+        refresh.setEnabled(on);
+    }
+
+    // ------------------------------------------------------------------ Shorts player
+
+    /** Opens the app's Shorts player, starting at {@code startId} (or the newest Shorts). */
+    private void openShorts(@Nullable String startId, boolean fromYouTubeShortsPage) {
+        if (fromYouTubeShortsPage) {
+            // Leave YouTube's own Shorts page behind.
+            if (webView.canGoBack()) webView.goBack();
+            else showHome();
+        } else if (nowPlaying) {
+            pause();
+        }
+        String id = startId != null && startId.matches("[\\w-]{11}") ? startId : null;
+        String html = readAsset("shorts.html")
+                .replace("/*__SUBSCRIPTIONS_JS__*/", readAsset("subscriptions.js"))
+                .replace("/*__START_ID__*/null", id == null ? "null" : JSONObject.quote(id));
+        shortsWebView.loadDataWithBaseURL(SHORTS_URL, html, "text/html", "utf-8", null);
+        if (!shortsOpen) {
+            shortsOpen = true;
+            shortsPane.setVisibility(View.VISIBLE);
+            shortsPane.setAlpha(0f);
+            shortsPane.setTranslationY(shortsPane.getHeight() > 0 ? shortsPane.getHeight() * 0.25f : 300f);
+            shortsPane.animate().alpha(1f).translationY(0f).setDuration(320)
+                    .setInterpolator(new DecelerateInterpolator(2f)).setListener(null);
+        }
+    }
+
+    private void closeShorts() {
+        if (!shortsOpen) return;
+        shortsOpen = false;
+        PlaybackService.stop();
+        nowTitle = "";
+        nowPlaying = false;
+        shortsPane.animate().alpha(0f).translationY(shortsPane.getHeight() * 0.25f).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator())
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (shortsOpen) return;
+                        shortsPane.setVisibility(View.GONE);
+                        shortsWebView.loadUrl("about:blank"); // stops the Short
+                    }
+                });
     }
 
     /** The app's own top bar is only needed when not using YouTube's interface. */
@@ -321,7 +450,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         // New or changed subscriptions: redraw the feed so it is filtered with the new list
         // (but never interrupt a video that is playing).
         String current = webView.getUrl();
-        if (!before.equals(ChannelStore.allowedIdsJson(this)) && current != null && isYouTubeUrl(current)
+        // Only after the first sign-in (when nothing was allowed yet), so browsing isn't interrupted.
+        if (before.equals("[]") && !before.equals(ChannelStore.allowedIdsJson(this)) && current != null && isYouTubeUrl(current)
                 && !current.contains("/watch") && !current.contains("/shorts/") && !nowPlaying) {
             webView.reload();
         }
@@ -393,6 +523,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         super.onResume();
         webView.onResume();
         webView.resumeTimers();
+        shortsWebView.onResume();
         setPageBackground(false);
         if (home != null && isSignedIn() && !signInInProgress
                 && System.currentTimeMillis() - ChannelStore.lastSync(this) > AUTO_SYNC_INTERVAL_MS) {
@@ -425,13 +556,17 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             webView.stopLoading();
             webView.destroy();
         }
+        if (shortsWebView != null) {
+            shortsWebView.stopLoading();
+            shortsWebView.destroy();
+        }
         super.onDestroy();
     }
 
     // ------------------------------------------------------------------ WebView setup
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void setupWebView() {
+    private void setupWebView(WebView webView, boolean shorts) {
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -440,6 +575,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
         s.setSupportMultipleWindows(false);
+        // Draw the page ahead of scrolling for smoother scrolling.
+        s.setOffscreenPreRaster(!shorts);
         // Look like a normal mobile browser, not an embedded WebView.
         s.setUserAgentString(s.getUserAgentString()
                 .replace("; wv)", ")")
@@ -460,12 +597,17 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         }
 
         webView.setBackgroundColor(ContextCompat.getColor(this, R.color.night_ink));
-        webView.addJavascriptInterface(new JsBridge(), "YTBridge");
+        webView.addJavascriptInterface(new JsBridge(shorts), "YTBridge");
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, injectScript,
                     new HashSet<>(Arrays.asList("https://*.youtube.com", "https://youtube.com")));
             documentStartScriptInstalled = true;
+        }
+
+        if (shorts) {
+            setupShortsClients(webView);
+            return;
         }
 
         webView.setWebViewClient(new WebViewClient() {
@@ -487,6 +629,13 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (!documentStartScriptInstalled) injectScript();
+                updatePullToRefresh(url);
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                updatePullToRefresh(url); // also YouTube's in-page navigations
             }
 
             @Override
@@ -499,6 +648,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 }
                 injectScript(); // no-op if already injected
                 CookieManager.getInstance().flush();
+                refresh.setRefreshing(false);
                 checkSignInFinished(url);
                 if (pendingSync && url != null && isYouTubeUrl(url)) {
                     pendingSync = false;
@@ -517,8 +667,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
-                progressBar.setProgress(newProgress);
+                progressBar.setProgress(newProgress, true);
                 progressBar.setVisibility(newProgress < 100 ? View.VISIBLE : View.GONE);
+                if (newProgress >= 75) dismissLoading();
             }
 
             @Override
@@ -535,6 +686,50 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             @Override
             public Bitmap getDefaultVideoPoster() {
                 // Avoid the grey "play" placeholder WebView shows before a video loads.
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            }
+        });
+    }
+
+    /** The Shorts player page: stays on its own page; links go to the main view. */
+    private void setupShortsClients(WebView view) {
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (isInternalHost(uri.getHost())) {
+                    closeShorts();
+                    webView.loadUrl(uri.toString());
+                } else {
+                    openExternally(uri);
+                }
+                return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                if (isAdRequest(request.getUrl())) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(v, request);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                super.onPageFinished(v, url);
+                if (url != null && url.startsWith("https")) v.evaluateJavascript(injectScript, null);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                closeShorts();
+                return true;
+            }
+        });
+        view.setWebChromeClient(new WebChromeClient() {
+            @Nullable
+            @Override
+            public Bitmap getDefaultVideoPoster() {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             }
         });
@@ -713,35 +908,49 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
 
     // ------------------------------------------------------------------ PlayerController
 
-    private void runJs(String js) {
-        if (webView != null) webView.evaluateJavascript("window.__ytbg && " + js, null);
+    /** Sends a control to whichever player is in front: the Shorts player or YouTube's page. */
+    private void control(String call) {
+        if (shortsOpen && shortsWebView != null) {
+            shortsWebView.evaluateJavascript("window.__shorts && __shorts." + call, null);
+        } else if (webView != null) {
+            webView.evaluateJavascript("window.__ytbg && __ytbg." + call, null);
+        }
     }
 
     @Override
     public void play() {
-        runJs("__ytbg.play()");
+        control("play()");
     }
 
     @Override
     public void pause() {
-        runJs("__ytbg.pause()");
+        control("pause()");
     }
 
     @Override
     public void seekBy(int seconds) {
-        runJs("__ytbg.seekBy(" + seconds + ")");
+        control("seekBy(" + seconds + ")");
     }
 
     @Override
     public void seekTo(long positionMs) {
-        runJs("__ytbg.seekTo(" + (positionMs / 1000.0) + ")");
+        control("seekTo(" + (positionMs / 1000.0) + ")");
     }
 
     /** Receives playback updates from background_play.js (called on a background thread). */
     private class JsBridge {
+        /** True for the bridge in the Shorts player view. */
+        private final boolean fromShorts;
+
+        JsBridge(boolean fromShorts) {
+            this.fromShorts = fromShorts;
+        }
+
         @JavascriptInterface
         public void onState(boolean playing, double positionSec, double durationSec,
                             String title, String videoId) {
+            // Ignore the page behind the Shorts player (and Shorts once closed).
+            if (fromShorts != shortsOpen) return;
             final long pos = (long) (positionSec * 1000);
             final long dur = (long) (durationSec * 1000);
             final String t = title == null ? "" : title;
@@ -792,6 +1001,48 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         public void onSubscriptionsError(String reason) {
             runOnUiThread(() -> finishSync(getString("signed_out".equals(reason)
                     ? R.string.sync_signed_out : R.string.sync_failed)));
+        }
+
+        /** A Short was tapped (or YouTube's Shorts page opened): play it in the app's Shorts player. */
+        @JavascriptInterface
+        public void openShorts(String startId, boolean fromYouTubeShortsPage) {
+            if (fromShorts) return;
+            runOnUiThread(() -> MainActivity.this.openShorts(startId, fromYouTubeShortsPage));
+        }
+
+        @JavascriptInterface
+        public void closeShorts() {
+            runOnUiThread(MainActivity.this::closeShorts);
+        }
+
+        /** The channel button in the Shorts player. */
+        @JavascriptInterface
+        public void openChannel(String channelId) {
+            if (channelId == null || !channelId.matches("UC[\\w-]{22}")) return;
+            runOnUiThread(() -> {
+                MainActivity.this.closeShorts();
+                webView.loadUrl("https://m.youtube.com/channel/" + channelId);
+            });
+        }
+
+        /** Subscribed channels for the Shorts player: [{id, name, avatar}]. */
+        @JavascriptInterface
+        public String channelsJson() {
+            JSONArray arr = new JSONArray();
+            for (Channel c : ChannelStore.getAll(getApplicationContext())) {
+                try {
+                    arr.put(new JSONObject().put("id", c.id).put("name", c.name).put("avatar", c.avatarUrl));
+                } catch (JSONException ignored) {
+                }
+            }
+            return arr.toString();
+        }
+
+        /** A light tick for swipes and taps. */
+        @JavascriptInterface
+        public void haptic() {
+            runOnUiThread(() -> (shortsOpen ? shortsWebView : webView)
+                    .performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP));
         }
 
         /** False while a phone/VoIP call is ringing or active, so we never resume over a call. */

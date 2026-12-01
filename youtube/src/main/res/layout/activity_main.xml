@@ -3,7 +3,7 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background">
+    android:background="@color/night_ink">
 
     <!-- Padded for the status / navigation bars. -->
     <FrameLayout
@@ -11,20 +11,22 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <!-- YouTube page (channel, video, search inside a channel). -->
+        <!-- YouTube's pages. -->
         <LinearLayout
             android:id="@+id/browserPane"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical">
 
+            <!-- Only shown when not signed in (YouTube's own bars are used otherwise). -->
             <LinearLayout
                 android:id="@+id/topBar"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:background="@color/background"
+                android:layout_height="52dp"
+                android:background="@color/night_ink"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingStart="4dp">
 
                 <ImageButton
                     android:id="@+id/homeButton"
@@ -32,18 +34,21 @@
                     android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/my_channels"
-                    android:src="@drawable/ic_home" />
+                    android:src="@drawable/ic_home"
+                    android:stateListAnimator="@animator/press_scale" />
 
                 <TextView
                     android:id="@+id/homeLabel"
                     android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:background="?attr/selectableItemBackground"
+                    android:layout_height="40dp"
+                    android:background="@drawable/chip_bg"
                     android:gravity="center_vertical"
+                    android:paddingStart="16dp"
                     android:paddingEnd="16dp"
+                    android:stateListAnimator="@animator/press_scale"
                     android:text="@string/my_channels"
                     android:textColor="@color/text_primary"
-                    android:textSize="16sp" />
+                    android:textSize="15sp" />
             </LinearLayout>
 
             <FrameLayout
@@ -51,10 +56,16 @@
                 android:layout_height="0dp"
                 android:layout_weight="1">
 
-                <com.example.ytbackground.BackgroundWebView
-                    android:id="@+id/webView"
+                <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+                    android:id="@+id/refresh"
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent" />
+                    android:layout_height="match_parent">
+
+                    <com.example.ytbackground.BackgroundWebView
+                        android:id="@+id/webView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+                </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
                 <ProgressBar
                     android:id="@+id/progress"
@@ -64,13 +75,76 @@
                     android:layout_gravity="top"
                     android:indeterminate="false"
                     android:max="100"
-                    android:progressTint="@color/accent"
+                    android:progressDrawable="@drawable/progress_saffron"
                     android:visibility="gone" />
             </FrameLayout>
         </LinearLayout>
 
-        <!-- The app's home screen: the user's channels. Drawn over the YouTube page. -->
+        <!-- The app's own home screen (not signed in): sign-in card / channel grid. -->
         <include layout="@layout/home_screen" />
+
+        <!-- The app's Shorts player, slides up over YouTube's pages. -->
+        <FrameLayout
+            android:id="@+id/shortsPane"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/night_ink"
+            android:visibility="gone">
+
+            <com.example.ytbackground.BackgroundWebView
+                android:id="@+id/shortsWebView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </FrameLayout>
+
+        <!-- Shown while the first page loads. -->
+        <FrameLayout
+            android:id="@+id/loadingOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="true"
+            android:focusable="true">
+
+            <com.example.ytbackground.LiquidBackgroundView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/loadingLogo"
+                    android:layout_width="132dp"
+                    android:layout_height="132dp"
+                    android:background="@drawable/logo_glass"
+                    android:contentDescription="@null"
+                    android:padding="18dp"
+                    android:src="@mipmap/ic_launcher_foreground" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:letterSpacing="0.04"
+                    android:text="@string/app_name"
+                    android:textColor="@color/temple_ivory"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/loadingText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/loading"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
     </FrameLayout>
 
     <!-- Holds the video when YouTube goes full screen. -->

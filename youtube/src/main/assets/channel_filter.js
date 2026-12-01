@@ -5,8 +5,10 @@
  *   one of the user's subscribed channels from YouTube's data: the Home feed,
  *   search results, related / up-next videos, end screens. Pages of a
  *   subscribed channel and the Subscriptions feed are left as they are.
- * - Shorts: keeps a list of Shorts known to be from subscribed channels, limits
- *   the Shorts swipe sequence to those, and skips any other Short.
+ * - Removes community posts, surveys and prompts, and shelves left empty, so the
+ *   Home feed is videos; mixes in the latest videos from the Subscriptions feed.
+ * - Shorts open in the app's own Shorts player (shorts.html), which plays only
+ *   Shorts from subscribed channels. A list of known subscription Shorts is kept.
  * - Blocks playback of videos from other channels and blocks other channels'
  *   pages, showing a "Not in your subscriptions" screen instead.
  * - When the app is in "native home" mode (not signed in), sends YouTube's
@@ -35,8 +37,14 @@
   }
   function isAllowed(id) { return !!id && allowed().has(id); }
 
+  var nativeCache = false, nativeAt = 0;
   function nativeHome() {
-    try { return !!YTBridge.useNativeHome(); } catch (e) { return false; }
+    var now = Date.now();
+    if (now - nativeAt > 3000) {
+      try { nativeCache = !!YTBridge.useNativeHome(); } catch (e) { nativeCache = false; }
+      nativeAt = now;
+    }
+    return nativeCache;
   }
 
   // ---- Shorts known to be from subscribed channels ------------------------
@@ -173,14 +181,60 @@
     'postRenderer', 'endscreenElementRenderer', 'cardRenderer', 'compactStationRenderer'
   ];
 
+  // Static, non-video items removed from feeds (kept on a subscribed channel's own page).
+  var POST_KEYS = { backstagePostThreadRenderer: 1, postRenderer: 1, sharedPostRenderer: 1 };
+  var NOISE_KEYS = [
+    'inlineSurveyRenderer', 'feedNudgeRenderer', 'emergencyOneboxRenderer', 'clarificationRenderer',
+    'merchandiseShelfRenderer', 'ticketShelfRenderer', 'statementBannerRenderer', 'mealbarPromoRenderer',
+    'horizontalCardListRenderer', 'infoPanelContainerRenderer', 'feedTabbedHeaderRenderer'
+  ];
+  // Shelves: removed when nothing is left in them after filtering.
+  var SHELF_KEYS = ['richSectionRenderer', 'shelfRenderer', 'reelShelfRenderer', 'richShelfRenderer', 'gridRenderer'];
+
+  var lastItemKey = null;
   function itemBody(el) {
+    lastItemKey = null;
     if (!el || typeof el !== 'object' || Array.isArray(el)) return null;
     var c = el.richItemRenderer ? el.richItemRenderer.content : el;
     if (!c || typeof c !== 'object') return null;
     for (var i = 0; i < ITEM_KEYS.length; i++) {
-      if (Object.prototype.hasOwnProperty.call(c, ITEM_KEYS[i])) return c[ITEM_KEYS[i]] || {};
+      if (Object.prototype.hasOwnProperty.call(c, ITEM_KEYS[i])) {
+        lastItemKey = ITEM_KEYS[i];
+        return c[ITEM_KEYS[i]] || {};
+      }
     }
     return null;
+  }
+
+  function isNoise(el) {
+    if (!el || typeof el !== 'object' || Array.isArray(el)) return false;
+    var c = el.richSectionRenderer ? el.richSectionRenderer.content : el;
+    if (!c || typeof c !== 'object') return false;
+    for (var i = 0; i < NOISE_KEYS.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(c, NOISE_KEYS[i]) || Object.prototype.hasOwnProperty.call(el, NOISE_KEYS[i])) return true;
+    }
+    return false;
+  }
+
+  // Does this shelf still hold anything worth showing?
+  function hasContent(o, depth) {
+    if (!o || typeof o !== 'object' || depth > 30) return false;
+    if (Array.isArray(o)) {
+      for (var i = 0; i < o.length; i++) if (hasContent(o[i], depth + 1)) return true;
+      return false;
+    }
+    for (var k = 0; k < ITEM_KEYS.length; k++) if (Object.prototype.hasOwnProperty.call(o, ITEM_KEYS[k])) return true;
+    if (o.continuationItemRenderer) return true;
+    for (var key in o) {
+      if (Object.prototype.hasOwnProperty.call(o, key) && o[key] && typeof o[key] === 'object' && hasContent(o[key], depth + 1)) return true;
+    }
+    return false;
+  }
+
+  function isShelf(el) {
+    if (!el || typeof el !== 'object' || Array.isArray(el)) return false;
+    for (var i = 0; i < SHELF_KEYS.length; i++) if (Object.prototype.hasOwnProperty.call(el, SHELF_KEYS[i])) return true;
+    return false;
   }
 
   /**
@@ -188,6 +242,7 @@
    * items without channel info are kept there.
    */
   function keepItem(body, lenient) {
+    if (POST_KEYS[lastItemKey]) return false; // community posts: not videos
     var ids = collectIds(body, 0, []);
     if (ids.length) {
       for (var i = 0; i < ids.length; i++) if (isAllowed(ids[i])) return true;
@@ -204,11 +259,13 @@
     if (!o || typeof o !== 'object' || depth > 80) return;
     if (Array.isArray(o)) {
       for (var i = o.length - 1; i >= 0; i--) {
+        if (isNoise(o[i])) { o.splice(i, 1); continue; }
         var body = itemBody(o[i]);
         if (body) {
           if (!keepItem(body, lenient)) o.splice(i, 1);
         } else {
           filterLists(o[i], depth + 1, lenient);
+          if (isShelf(o[i]) && !hasContent(o[i], 0)) o.splice(i, 1);
         }
       }
       return;
@@ -218,37 +275,66 @@
     }
   }
 
-  // ---- Shorts swipe sequence ----------------------------------------------
-  function entryVideoId(e) {
-    var ep = e && e.command && e.command.reelWatchEndpoint;
-    return ep && ep.videoId;
-  }
-
-  /** Keeps only subscribed Shorts in a reel sequence and tops it up with known ones. */
-  function filterReelSequence(o) {
-    if (!Array.isArray(o.entries) || !o.entries.length || !entryVideoId(o.entries[0])) return false;
-    var template = JSON.stringify(o.entries[0]);
-    var current = currentVideoId();
-    var present = new Set();
-    o.entries = o.entries.filter(function (e) {
-      var id = entryVideoId(e);
-      var keep = id && knownSet.has(id) && id !== current;
-      if (keep) present.add(id);
-      return keep;
-    });
-    var seen = watchedShorts();
-    for (var i = 0; i < knownShorts.length && o.entries.length < 30; i++) {
-      var id = knownShorts[i];
-      if (present.has(id) || id === current || seen.has(id)) continue;
-      try {
-        var entry = JSON.parse(template);
-        entry.command.reelWatchEndpoint.videoId = id;
-        delete entry.command.reelWatchEndpoint.playerParams;
-        o.entries.push(entry);
-        present.add(id);
-      } catch (e) {}
+  // ---- Home feed: mix in the latest videos from subscriptions ---------------
+  // subscriptions.js keeps recent Subscriptions-feed items in localStorage.
+  var subFeed = null, subFeedUsed = new Set();
+  function subscriptionItems() {
+    if (subFeed === null) {
+      try { subFeed = (JSON.parse(localStorage.getItem('__ytSubFeed') || '{}').items) || []; } catch (e) { subFeed = []; }
     }
-    return true;
+    return subFeed;
+  }
+  function itemVideoId(el) {
+    var ids = [];
+    (function walk(o, d) {
+      if (!o || typeof o !== 'object' || d > 12 || ids.length) return;
+      if (typeof o.videoId === 'string') { ids.push(o.videoId); return; }
+      if (typeof o.contentId === 'string' && VIDEO_ID.test(o.contentId)) { ids.push(o.contentId); return; }
+      for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) walk(o[k], d + 1);
+    })(el, 0);
+    return ids[0] || null;
+  }
+  /** The array of feed items in a Home response (first load or "load more"). */
+  function feedArray(o, depth) {
+    if (!o || typeof o !== 'object' || depth > 14) return null;
+    if (o.richGridRenderer && Array.isArray(o.richGridRenderer.contents)) return o.richGridRenderer.contents;
+    if (o.appendContinuationItemsAction && Array.isArray(o.appendContinuationItemsAction.continuationItems)) {
+      return o.appendContinuationItemsAction.continuationItems;
+    }
+    for (var k in o) {
+      if (Object.prototype.hasOwnProperty.call(o, k) && o[k] && typeof o[k] === 'object') {
+        var r = feedArray(o[k], depth + 1);
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+  function enrichHome(o, firstPage) {
+    var list = feedArray(o, 0);
+    var pool = subscriptionItems();
+    if (!list || !pool.length) return;
+    var present = new Set();
+    list.forEach(function (el) { var id = itemVideoId(el); if (id) present.add(id); });
+    var extra = [];
+    var want = firstPage ? 10 : 4;
+    for (var i = 0; i < pool.length && extra.length < want; i++) {
+      var id = itemVideoId(pool[i]);
+      if (!id || present.has(id) || subFeedUsed.has(id)) continue;
+      subFeedUsed.add(id);
+      extra.push(JSON.parse(JSON.stringify(pool[i])));
+    }
+    if (!extra.length) return;
+    // Interleave: one subscription video after every two suggestions; keep "load more" last.
+    var tail = list.length && list[list.length - 1] && list[list.length - 1].continuationItemRenderer ? list.pop() : null;
+    var out = [], j = 0;
+    for (var n = 0; n < list.length; n++) {
+      out.push(list[n]);
+      if (n % 2 === 1 && j < extra.length) out.push(extra[j++]);
+    }
+    while (j < extra.length) out.push(extra[j++]);
+    if (tail) out.push(tail);
+    list.length = 0;
+    Array.prototype.push.apply(list, out);
   }
 
   // ---- Blocking videos from other channels --------------------------------
@@ -274,7 +360,6 @@
   function onData(o) {
     if (!o || typeof o !== 'object') return;
     checkPlayerResponses(o, 0);
-    if (filterReelSequence(o)) return;
 
     var ctx = contextChannel(o);
     if (ctx) {
@@ -305,6 +390,9 @@
       }
     }
     filterLists(o, 0, false);
+    if (feed === 'FEwhat_to_watch' || (!o.contents && location.pathname === '/' && o.onResponseReceivedActions)) {
+      enrichHome(o, !!o.contents);
+    }
   }
 
   (window.__ytDataHooks = window.__ytDataHooks || []).push(onData);
@@ -319,30 +407,6 @@
       var m = u.pathname.match(/^\/shorts\/([\w-]+)/);
       return m ? m[1] : null;
     } catch (e) { return null; }
-  }
-
-  var WATCHED_KEY = '__ytWatchedShorts';
-  function watchedShorts() {
-    try { return new Set(JSON.parse(sessionStorage.getItem(WATCHED_KEY) || '[]')); } catch (e) { return new Set(); }
-  }
-  function markWatched(id) {
-    var s = watchedShorts();
-    s.add(id);
-    try { sessionStorage.setItem(WATCHED_KEY, JSON.stringify(Array.from(s).slice(-400))); } catch (e) {}
-  }
-
-  /** The next subscribed Short to show instead of a blocked one, or null. */
-  function nextShort(skip) {
-    var seen = watchedShorts();
-    for (var i = 0; i < knownShorts.length; i++) {
-      var id = knownShorts[i];
-      if (id !== skip && !seen.has(id) && !blockedVideos.hasOwnProperty(id)) return id;
-    }
-    // Everything watched: start again from the top.
-    for (var j = 0; j < knownShorts.length; j++) {
-      if (knownShorts[j] !== skip && !blockedVideos.hasOwnProperty(knownShorts[j])) return knownShorts[j];
-    }
-    return null;
   }
 
   function el(tag, css, text) {
@@ -390,7 +454,35 @@
     }
   }
 
-  var homeSent = false, lastSearch = null, skippingTo = null;
+  // ---- Shorts open in the app's own player -----------------------------------
+  var shortsOpenedFor = null;
+  function openShorts(id, fromShortsPage) {
+    var key = (id || '') + '|' + location.href;
+    if (shortsOpenedFor === key) return;
+    shortsOpenedFor = key;
+    try { YTBridge.openShorts(id || '', !!fromShortsPage); } catch (e) {}
+  }
+
+  // Taps on a Short (feed shelf, channel Shorts tab) or the Shorts tab.
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var link = t.closest('a[href*="/shorts/"]');
+    var tab = !link && t.closest('ytm-pivot-bar-item-renderer');
+    var isShortsTab = tab && (/shorts/i.test(tab.textContent || '') || !!tab.querySelector('[class*="shorts" i]'));
+    if (!link && !isShortsTab) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var id = null;
+    if (link) {
+      var m = (link.getAttribute('href') || '').match(/\/shorts\/([\w-]{11})/);
+      id = m ? m[1] : null;
+      if (id) addShorts([id]);
+    }
+    openShorts(id, false);
+  }, true);
+
+  var homeSent = false, lastSearch = null;
   function tick() {
     var path = location.pathname;
     var native = nativeHome();
@@ -412,10 +504,16 @@
       }
     }
 
-    var vid = currentVideoId();
-    var isShort = path.indexOf('/shorts/') === 0;
-    if (isShort && vid && !blockedVideos.hasOwnProperty(vid)) markWatched(vid);
+    // YouTube's own Shorts page (shared link, back button): use the app's player instead.
+    if (path.indexOf('/shorts') === 0) {
+      pauseVideo();
+      openShorts(currentVideoId(), true);
+      hideBlocked();
+      return;
+    }
+    shortsOpenedFor = null;
 
+    var vid = currentVideoId();
     var ch = channelOfPath(path);
     var blocked = false;
     if (vid && blockedVideos.hasOwnProperty(vid)) {
@@ -423,21 +521,7 @@
     } else if (ch && !isAllowed(ch)) {
       blocked = true;
     }
-
-    if (blocked && isShort) {
-      // A Short from another channel: jump straight to a subscribed one.
-      pauseVideo();
-      var next = nextShort(vid);
-      if (next) {
-        if (skippingTo !== next) {
-          skippingTo = next;
-          location.replace('/shorts/' + next);
-        }
-        showBlocked('Finding Shorts from your subscriptions…', '');
-      } else {
-        showBlocked('No more Shorts', 'There are no more Shorts from your subscribed channels right now.');
-      }
-    } else if (blocked) {
+    if (blocked) {
       showBlocked('Not in your subscriptions', 'Satsang Youtube only shows videos from channels you are subscribed to.');
       pauseVideo();
     } else {

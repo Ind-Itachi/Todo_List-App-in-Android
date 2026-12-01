@@ -10,6 +10,7 @@ import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
@@ -153,17 +154,29 @@ final class HomeScreen {
     // ------------------------------------------------------------------ visibility
 
     boolean isVisible() {
-        return pane.getVisibility() == View.VISIBLE;
+        return pane.getVisibility() == View.VISIBLE && pane.getAlpha() > 0.5f;
     }
 
     void show() {
         refresh();
+        if (pane.getVisibility() == View.VISIBLE && pane.getAlpha() == 1f) return;
+        pane.animate().cancel();
         pane.setVisibility(View.VISIBLE);
+        pane.setAlpha(0f);
+        pane.setScaleX(0.98f);
+        pane.setScaleY(0.98f);
+        pane.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator());
+        grid.scheduleLayoutAnimation();
     }
 
     void hide() {
         hideKeyboard();
-        pane.setVisibility(View.GONE);
+        if (pane.getVisibility() != View.VISIBLE) return;
+        pane.animate().cancel();
+        pane.animate().alpha(0f).scaleX(1.02f).scaleY(1.02f).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> pane.setVisibility(View.GONE));
     }
 
     /** @return true if the back press was handled (search results closed). */
@@ -385,6 +398,7 @@ final class HomeScreen {
         resultsProgress.setVisibility(View.GONE);
         resultsAdapter.clear();
         resultsAdapter.addAll(videos);
+        resultsList.scheduleLayoutAnimation();
         if (videos.isEmpty()) {
             showEmpty(failed ? activity.getString(R.string.network_error)
                     : activity.getString(R.string.search_no_results, query));
