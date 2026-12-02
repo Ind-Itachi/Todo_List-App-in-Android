@@ -438,7 +438,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                list.add(new Channel(o.getString("id"), o.optString("name"), o.optString("avatar"), null, null));
+                list.add(new Channel(o.getString("id"), o.optString("name"), o.optString("avatar"),
+                        o.optString("handle"), null));
             }
         } catch (JSONException e) {
             finishSync(getString(R.string.sync_failed));
@@ -973,6 +974,12 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         @JavascriptInterface
         public void goHome() {
             runOnUiThread(MainActivity.this::showHome);
+        }
+
+        /** "@handles" of the allowed channels (read by channel_filter.js's on-screen check). */
+        @JavascriptInterface
+        public String allowedHandles() {
+            return ChannelStore.allowedHandlesJson(getApplicationContext());
         }
 
         /** True when not signed in: YouTube's home / search are replaced by the app's screens. */

@@ -95,6 +95,15 @@
     return url.indexOf('//') === 0 ? 'https:' + url : url;
   }
 
+  // "@handle" of a channel entry, if YouTube gives it.
+  function handleOf(o) {
+    var be = o.navigationEndpoint && o.navigationEndpoint.browseEndpoint;
+    var base = o.canonicalBaseUrl || (be && be.canonicalBaseUrl) || '';
+    if (/^\/@/.test(base)) return base.substring(1);
+    var sub = text(o.subscriberCountText);
+    return /^@\S+$/.test(sub) ? sub : '';
+  }
+
   // Channel entries on the "All subscriptions" page: objects with channelId + title.
   function collect(o, found, tokens, depth) {
     if (!o || typeof o !== 'object' || depth > 80) return;
@@ -103,7 +112,7 @@
       return;
     }
     if (typeof o.channelId === 'string' && UC.test(o.channelId) && o.title && !found[o.channelId]) {
-      found[o.channelId] = { id: o.channelId, name: text(o.title), avatar: thumb(o) };
+      found[o.channelId] = { id: o.channelId, name: text(o.title), avatar: thumb(o), handle: handleOf(o) };
     }
     if (o.continuationCommand && o.continuationCommand.token) tokens.push(o.continuationCommand.token);
     if (o.nextContinuationData && o.nextContinuationData.continuation) tokens.push(o.nextContinuationData.continuation);
@@ -125,7 +134,8 @@
     if (g) {
       var be = g.navigationEndpoint && g.navigationEndpoint.browseEndpoint;
       if (be && UC.test(be.browseId || '') && !found[be.browseId]) {
-        found[be.browseId] = { id: be.browseId, name: text(g.formattedTitle) || text(g.title), avatar: thumb(g) };
+        found[be.browseId] = { id: be.browseId, name: text(g.formattedTitle) || text(g.title), avatar: thumb(g),
+          handle: /^\/@/.test(be.canonicalBaseUrl || '') ? be.canonicalBaseUrl.substring(1) : '' };
       }
     }
     for (var k in o) {

@@ -206,6 +206,24 @@
     return null;
   }
 
+  // Community posts come in many formats (text, photo, carousel, poll, shared post):
+  // anything whose renderer name mentions post / backstage / community.
+  var POST_NAME = /post|backstage|community/i;
+  function topKeys(o) {
+    return o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o) : [];
+  }
+  function isPostLike(el) {
+    if (!el || typeof el !== 'object' || Array.isArray(el)) return false;
+    var layers = [el, el.richItemRenderer && el.richItemRenderer.content, el.richSectionRenderer && el.richSectionRenderer.content];
+    for (var i = 0; i < layers.length; i++) {
+      var keys = topKeys(layers[i]);
+      for (var k = 0; k < keys.length; k++) {
+        if (/Renderer$|ViewModel$/.test(keys[k]) && POST_NAME.test(keys[k])) return true;
+      }
+    }
+    return false;
+  }
+
   function isNoise(el) {
     if (!el || typeof el !== 'object' || Array.isArray(el)) return false;
     var c = el.richSectionRenderer ? el.richSectionRenderer.content : el;
@@ -241,8 +259,10 @@
    * lenient = data YouTube already limits to subscriptions (Subscriptions feed):
    * items without channel info are kept there.
    */
+  var stripPosts = true; // off only on a subscribed channel's own page (its Posts tab)
+
   function keepItem(body, lenient) {
-    if (POST_KEYS[lastItemKey]) return false; // community posts: not videos
+    if (POST_KEYS[lastItemKey] || (lastItemKey && POST_NAME.test(lastItemKey))) return false; // posts: not videos
     var ids = collectIds(body, 0, []);
     if (ids.length) {
       for (var i = 0; i < ids.length; i++) if (isAllowed(ids[i])) return true;
@@ -259,7 +279,7 @@
     if (!o || typeof o !== 'object' || depth > 80) return;
     if (Array.isArray(o)) {
       for (var i = o.length - 1; i >= 0; i--) {
-        if (isNoise(o[i])) { o.splice(i, 1); continue; }
+        if (isNoise(o[i]) || (stripPosts && isPostLike(o[i]))) { o.splice(i, 1); continue; }
         var body = itemBody(o[i]);
         if (body) {
           if (!keepItem(body, lenient)) o.splice(i, 1);
@@ -362,6 +382,7 @@
     checkPlayerResponses(o, 0);
 
     var ctx = contextChannel(o);
+    stripPosts = true;
     if (ctx) {
       if (isAllowed(ctx)) {
         // A subscribed channel's own page: keep everything, remember its Shorts.
@@ -529,6 +550,88 @@
     }
   }
   setInterval(tick, 300);
+
+  // ---- Safety net on the screen itself ------------------------------------------
+  // Hides any feed item that is a community post (text / photo / carousel / poll)
+  // or that links to a channel the user isn't subscribed to, in case YouTube
+  // sends it in a format the data filter above doesn't know yet.
+  var handlesCache = null, handlesAt = 0;
+  function allowedHandles() {
+    var now = Date.now();
+    if (!handlesCache || now - handlesAt > 3000) {
+      try { handlesCache = new Set(JSON.parse(YTBridge.allowedHandles()).map(function (h) { return String(h).toLowerCase(); })); }
+      catch (e) { handlesCache = handlesCache || new Set(); }
+      handlesAt = now;
+    }
+    return handlesCache;
+  }
+
+  var FEED_ITEMS = 'ytm-rich-item-renderer, ytm-rich-section-renderer, ytm-item-section-renderer > *,' +
+    ' ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shelf-renderer, ytm-horizontal-card-list-renderer,' +
+    ' ytm-reel-shelf-renderer, ytd-rich-item-renderer, ytd-rich-section-renderer';
+  var POST_TAG = /<(ytm|ytd|yt)-[a-z-]*(post|backstage|community)[a-z-]*/i;
+
+  /** 'allowed' | 'other' | 'unknown' for the channel links inside an element. */
+  function channelVerdict(el) {
+    var links = el.querySelectorAll('a[href^="/channel/UC"], a[href^="/@"], a[href*="youtube.com/channel/UC"], a[href*="youtube.com/@"]');
+    if (!links.length) return 'unknown';
+    var handles = allowedHandles(), sawKnown = false;
+    for (var i = 0; i < links.length; i++) {
+      var href = links[i].getAttribute('href') || '';
+      var m = href.match(/\/channel\/(UC[\w-]{22})/);
+      if (m) {
+        sawKnown = true;
+        if (isAllowed(m[1])) return 'allowed';
+        continue;
+      }
+      var h = href.match(/\/(@[^\/?#]+)/);
+      if (h) {
+        var handle = decodeURIComponent(h[1]).toLowerCase();
+        var id = pathChannel['/' + handle];
+        if (handles.has(handle) || (id && isAllowed(id))) return 'allowed';
+        if (handles.size || id) sawKnown = true;
+      }
+    }
+    return sawKnown ? 'other' : 'unknown';
+  }
+
+  function sweep() {
+    var path = location.pathname;
+    if (path === '/satsang-shorts') return;
+    var pageChannel = channelOfPath(path);
+    if (pageChannel && isAllowed(pageChannel)) return; // a subscribed channel's own page: show all of it
+    var els = document.querySelectorAll(FEED_ITEMS);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.__sgChecked && el.__sgChecked === el.childElementCount) continue;
+      el.__sgChecked = el.childElementCount;
+      var html = el.innerHTML;
+      var hide = POST_TAG.test(html.length > 6000 ? html.slice(0, 6000) : html);
+      // Channel check only for video / Short items (never comments or the player).
+      if (!hide && path !== '/feed/subscriptions' && !el.closest('.html5-video-player')
+          && el.querySelector('a[href*="/watch"], a[href^="/shorts/"]')
+          && !el.querySelector('ytm-comment-thread-renderer, ytm-comment-renderer, ytm-comments-entry-point-header-renderer')) {
+        hide = channelVerdict(el) === 'other';
+      }
+      if (hide) {
+        el.style.setProperty('display', 'none', 'important');
+        el.setAttribute('data-sg-hidden', '1');
+      }
+    }
+  }
+
+  var sweepQueued = false;
+  function queueSweep() {
+    if (sweepQueued) return;
+    sweepQueued = true;
+    setTimeout(function () { sweepQueued = false; try { sweep(); } catch (e) {} }, 120);
+  }
+  function startSweeping() {
+    if (!document.body) { setTimeout(startSweeping, 50); return; }
+    new MutationObserver(queueSweep).observe(document.body, { childList: true, subtree: true });
+    queueSweep();
+  }
+  startSweeping();
 
   // ---- In native-home mode, hide YouTube's own tab bar ---------------------
   function addStyle() {

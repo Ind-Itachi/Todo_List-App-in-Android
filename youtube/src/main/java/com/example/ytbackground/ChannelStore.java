@@ -57,8 +57,9 @@ final class ChannelStore {
         Map<String, Channel> unique = new LinkedHashMap<>();
         for (Channel c : channels) {
             Channel prev = old.get(c.id);
-            if (c.avatarUrl.isEmpty() && prev != null && !prev.avatarUrl.isEmpty()) {
-                c = new Channel(c.id, c.name, prev.avatarUrl, c.handle, null);
+            if (prev != null && (c.avatarUrl.isEmpty() || c.handle.isEmpty())) {
+                c = new Channel(c.id, c.name, c.avatarUrl.isEmpty() ? prev.avatarUrl : c.avatarUrl,
+                        c.handle.isEmpty() ? prev.handle : c.handle, null);
             }
             unique.put(c.id, c);
         }
@@ -101,6 +102,15 @@ final class ChannelStore {
     static synchronized String allowedIdsJson(Context context) {
         JSONArray arr = new JSONArray();
         for (Channel c : getAll(context)) arr.put(c.id);
+        return arr.toString();
+    }
+
+    /** JSON array of the allowed channels' "@handles" (lower case), for the page script. */
+    static synchronized String allowedHandlesJson(Context context) {
+        JSONArray arr = new JSONArray();
+        for (Channel c : getAll(context)) {
+            if (!c.handle.isEmpty()) arr.put(c.handle.toLowerCase(java.util.Locale.ROOT));
+        }
         return arr.toString();
     }
 

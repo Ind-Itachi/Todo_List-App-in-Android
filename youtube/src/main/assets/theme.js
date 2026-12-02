@@ -26,8 +26,10 @@
   var GLASS = 'backdrop-filter: blur(20px) saturate(170%) !important; -webkit-backdrop-filter: blur(20px) saturate(170%) !important;';
 
   var vars = {
-    // Page backgrounds are see-through so the liquid light shows; panels are glass.
-    '--yt-spec-base-background': 'transparent',
+    // Kept solid: YouTube draws icon details (the door in Home, the play mark in Shorts)
+    // in this colour. Page areas are made see-through further down instead, so the
+    // liquid light still shows; panels are glass.
+    '--yt-spec-base-background': INK,
     '--yt-spec-general-background-a': 'transparent',
     '--yt-spec-general-background-b': 'transparent',
     '--yt-spec-general-background-c': umber(0.55),
@@ -74,6 +76,10 @@
   var ITEMS = 'ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ' +
     'ytm-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-compact-playlist-renderer, ' +
     'ytm-compact-channel-renderer, ytm-channel-list-item-renderer, ytm-playlist-video-renderer';
+  var PLAYER_BUTTONS = 'button.player-control-play-pause-icon, .player-controls-middle button, .player-middle-controls button, ' +
+    '.player-controls-top button, .player-controls-top .icon-button, .player-controls-bottom .icon-button, ' +
+    'ytm-custom-control .icon-button, .fullscreen-icon, .ytm-autonav-toggle-button-container, ' +
+    '.ytp-large-play-button, .ytp-chrome-controls .ytp-button';
   var THUMBS = 'ytm-thumbnail-cover, .media-item-thumbnail-container, .video-thumbnail-container-large, ' +
     '.video-thumbnail-container-compact, yt-thumbnail-view-model, .shortsLockupViewModelHostThumbnailContainer, ' +
     '.reel-item-thumbnail, ytm-shorts-lockup-view-model .shortsLockupViewModelHostThumbnail';
@@ -100,11 +106,21 @@
     '  transition: background .25s ease, box-shadow .25s ease; }',
     'ytm-pivot-bar-renderer { background: ' + umber(0.55) + ' !important; ' + GLASS,
     '  border-top: 1px solid ' + ivory(0.08) + ' !important; box-shadow: 0 -10px 30px -18px ' + saffron(0.35) + ' !important; }',
+    // Tabs: icons stay crisp. Only the icon / label colour changes (never every inner
+    // shape, which turned filled icons into solid blobs); the selected tab sits on a
+    // small saffron-tinted glass capsule.
     'ytm-pivot-bar-item-renderer { transition: transform .25s ' + EASE + '; }',
     'ytm-pivot-bar-item-renderer:active { transform: scale(.88); }',
-    'ytm-pivot-bar-item-renderer [aria-selected="true"], ytm-pivot-bar-item-renderer [aria-selected="true"] *,',
-    '.pivot-bar-item-tab[aria-selected="true"], .pivot-bar-item-tab[aria-selected="true"] * {',
-    '  color: ' + SAFFRON + ' !important; fill: ' + SAFFRON + ' !important; filter: drop-shadow(0 0 6px ' + saffron(0.55) + '); }',
+    '.pivot-bar-item-tab { color: ' + ivory(0.70) + ' !important; position: relative; isolation: isolate; }',
+    '.pivot-bar-item-tab svg { fill: currentColor; }',
+    '.pivot-bar-item-tab[aria-selected="true"] { color: #FFD3A1 !important; }',
+    '.pivot-bar-item-tab[aria-selected="true"] .pivot-bar-item-title { color: #FFB866 !important; font-weight: 600; }',
+    '.pivot-bar-item-tab[aria-selected="true"]::before { content: ""; position: absolute; z-index: -1; left: 50%; top: 4px;',
+    '  width: 58px; height: 32px; margin-left: -29px; border-radius: 16px;',
+    '  background: ' + saffron(0.16) + '; border: 1px solid ' + saffron(0.38) + ';',
+    '  box-shadow: inset 0 1px 0 ' + ivory(0.10) + ', 0 4px 16px -6px ' + saffron(0.45) + ';',
+    '  animation: sgCapsule .35s ' + EASE + ' both; }',
+    '@keyframes sgCapsule { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }',
 
     // Glass chips; the selected one is a saffron gradient.
     'ytm-chip-cloud-chip-renderer .chip-container, yt-chip-cloud-chip-renderer #chip-container {',
@@ -151,6 +167,31 @@
     '  background: linear-gradient(90deg, #E07A12, ' + SAFFRON + ' 60%, #FFC27A) !important; box-shadow: 0 0 10px ' + saffron(0.6) + '; }',
     '.ytp-scrubber-button, .ytProgressBarPlayheadProgressBarPlayheadDot, .YtProgressBarPlayheadProgressBarPlayheadDot {',
     '  background: ' + SAFFRON + ' !important; box-shadow: 0 0 0 4px ' + saffron(0.25) + ' !important; }',
+
+    // Video player controls as liquid glass: round frosted buttons, glass time pill,
+    // softer dim layer, saffron progress (above).
+    '.player-controls-background, .ytp-gradient-top, .ytp-gradient-bottom {',
+    '  background: radial-gradient(120% 90% at 50% 50%, rgba(12,9,7,.10), rgba(12,9,7,.55)) !important; }',
+    PLAYER_BUTTONS + ' {',
+    '  background: ' + umber(0.42) + ' !important; ' + GLASS + ' border: 1px solid ' + ivory(0.16) + ' !important;',
+    '  border-radius: 999px !important; color: ' + IVORY + ' !important;',
+    '  box-shadow: inset 0 1px 0 ' + ivory(0.10) + ', 0 10px 26px -12px rgba(0,0,0,.75) !important;',
+    '  transition: transform .18s ' + EASE + ', background .2s ease !important; }',
+    PLAYER_BUTTONS.split(', ').map(function (s) { return s + ':active'; }).join(', ') + ' {',
+    '  transform: scale(.88) !important; background: ' + saffron(0.30) + ' !important; }',
+    'button.player-control-play-pause-icon, .player-middle-controls .player-control-play-pause-icon, .ytp-large-play-button {',
+    '  box-shadow: 0 0 0 1px ' + saffron(0.35) + ', 0 0 26px -6px ' + saffron(0.55) + ', inset 0 1px 0 ' + ivory(0.12) + ' !important; }',
+    '.ytp-large-play-button-bg { fill: transparent !important; }',
+    '.player-controls-bottom .ytm-time-display, .ytm-time-display, .ytp-time-display {',
+    '  background: ' + umber(0.45) + ' !important; ' + GLASS + ' border: 1px solid ' + ivory(0.12) + ' !important;',
+    '  border-radius: 12px !important; padding: 2px 10px !important; }',
+    '.ytm-progress-bar, .progress-bar-background, .ytProgressBarLineProgressBarLine, .YtProgressBarLineProgressBarLine,',
+    '.ytp-progress-list { background: ' + ivory(0.18) + ' !important; border-radius: 3px; }',
+    '.progress-bar-loaded, .ytp-load-progress, .ytProgressBarLineProgressBarLoaded, .YtProgressBarLineProgressBarLoaded {',
+    '  background: ' + ivory(0.30) + ' !important; }',
+    // Like / share / save row under the video: glass pills.
+    'ytm-slim-video-action-bar-renderer .yt-spec-button-shape-next, ytm-segmented-like-dislike-button-renderer .yt-spec-button-shape-next {',
+    '  background: ' + ivory(0.09) + ' !important; ' + GLASS + ' border: 1px solid ' + ivory(0.10) + ' !important; }',
 
     // Live badges and other red accents.
     '.badge-style-type-live-now, .ytm-badge-style-type-live-now, ytm-thumbnail-overlay-time-status-renderer[data-style="LIVE"] {',
