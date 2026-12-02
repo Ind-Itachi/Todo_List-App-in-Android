@@ -579,30 +579,42 @@
   var FEED_ITEMS = 'ytm-rich-item-renderer, ytm-rich-section-renderer, ytm-item-section-renderer > *,' +
     ' ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shelf-renderer, ytm-horizontal-card-list-renderer,' +
     ' ytm-reel-shelf-renderer, ytd-rich-item-renderer, ytd-rich-section-renderer';
-  var POST_TAG = /<(ytm|ytd|yt)-[a-z-]*(post|backstage|community)[a-z-]*/i;
+  // A YouTube element whose name has the word post / backstage / community in it
+  // (ytm-backstage-post-thread-renderer, ytm-post-multi-image-renderer, ...).
+  var POST_TAG = /<(ytm|ytd|yt)-([a-z0-9]+-)*(post|backstage|community)(-[a-z0-9]+)*[\s>]/i;
 
-  /** 'allowed' | 'other' | 'unknown' for the channel links inside an element. */
+  /**
+   * 'allowed' | 'other' | 'unknown' for the channel links inside an element.
+   * 'other' only with clear proof (a channel ID, or an @handle known to belong to a
+   * channel ID, that isn't subscribed). An @handle we simply don't know is 'unknown':
+   * the app doesn't know every subscribed channel's @handle, and the data filter has
+   * already removed other channels' videos.
+   */
   function channelVerdict(el) {
     var links = el.querySelectorAll('a[href^="/channel/UC"], a[href^="/@"], a[href*="youtube.com/channel/UC"], a[href*="youtube.com/@"]');
     if (!links.length) return 'unknown';
-    var handles = allowedHandles(), sawKnown = false;
+    var handles = allowedHandles(), other = false;
     for (var i = 0; i < links.length; i++) {
       var href = links[i].getAttribute('href') || '';
       var m = href.match(/\/channel\/(UC[\w-]{22})/);
       if (m) {
-        sawKnown = true;
         if (isAllowed(m[1])) return 'allowed';
+        other = true;
         continue;
       }
       var h = href.match(/\/(@[^\/?#]+)/);
       if (h) {
-        var handle = decodeURIComponent(h[1]).toLowerCase();
+        var handle;
+        try { handle = decodeURIComponent(h[1]).toLowerCase(); } catch (e) { handle = h[1].toLowerCase(); }
+        if (handles.has(handle)) return 'allowed';
         var id = pathChannel['/' + handle];
-        if (handles.has(handle) || (id && isAllowed(id))) return 'allowed';
-        if (handles.size || id) sawKnown = true;
+        if (id) {
+          if (isAllowed(id)) return 'allowed';
+          other = true;
+        }
       }
     }
-    return sawKnown ? 'other' : 'unknown';
+    return other ? 'other' : 'unknown';
   }
 
   function sweep() {

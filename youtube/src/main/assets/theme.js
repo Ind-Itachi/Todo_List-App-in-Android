@@ -214,6 +214,14 @@
   // the app draws its own controls, so hide every overlay YouTube would show there
   // (big play button, pause/play flash, title, logo, end screens, "more videos").
   if (location.pathname.indexOf('/embed/') === 0 && /[?&]controls=0/.test(location.search)) {
+    // Everything inside the player except the picture (YouTube's mobile player has its
+    // own play / pause button, top and bottom bars), plus the desktop-style overlays.
+    css += '\n.html5-video-player > :not(.html5-video-container):not(video),' +
+      ' #player-control-overlay, ytm-custom-control, .player-controls-background, .player-controls-content,' +
+      ' .player-controls-middle, .player-middle-controls, .player-control-play-pause-icon, .player-controls-top,' +
+      ' .player-controls-bottom, .ytm-autonav-bar, [class*="CuedOverlay"], [class*="cued-overlay"],' +
+      ' [class*="LargePlayButton"], [class*="large-play"], .ytmCuedOverlayHost' +
+      ' { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
     css += '\n.ytp-large-play-button, .ytp-bezel, .ytp-bezel-text-wrapper, .ytp-bezel-text-hide, .ytp-pause-overlay,' +
       ' .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark, .ytp-title,' +
       ' .ytp-show-cards-title, .ytp-impression-link, .ytp-youtube-button, .ytp-ce-element, .ytp-cards-teaser,' +
