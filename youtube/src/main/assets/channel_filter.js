@@ -525,6 +525,16 @@
       }
     }
 
+    // Signed in: YouTube's search -> the app's Search screen (searches every subscribed channel).
+    if (!native && path === '/results') {
+      var sq = null;
+      try { sq = new URL(location.href).searchParams.get('search_query'); } catch (e) {}
+      if (sq && sq !== lastSearch) { lastSearch = sq; try { YTBridge.openSearch(sq, true); } catch (e) {} }
+      return;
+    } else if (!native) {
+      lastSearch = null;
+    }
+
     // YouTube's own Shorts page (shared link, back button): use the app's player instead.
     if (path.indexOf('/shorts') === 0) {
       pauseVideo();

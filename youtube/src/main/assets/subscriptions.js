@@ -263,6 +263,145 @@
     catch (e) { return []; }
   }
 
+  // ---- Search, likes (used by the app's Search and Shorts screens) ------------
+  function firstChannelId(o) {
+    var found = null;
+    (function walk(x, d) {
+      if (found || !x || typeof x !== 'object' || d > 25) return;
+      if (Array.isArray(x)) { for (var i = 0; i < x.length && !found; i++) walk(x[i], d + 1); return; }
+      for (var k in x) {
+        if (found) return;
+        var v = x[k];
+        if (typeof v === 'string') { if ((k === 'browseId' || k === 'channelId') && UC.test(v)) found = v; }
+        else if (v && typeof v === 'object') walk(v, d + 1);
+      }
+    })(o, 0);
+    return found;
+  }
+  function deepText(o, key) {
+    var out = null;
+    (function walk(x, d) {
+      if (out || !x || typeof x !== 'object' || d > 25) return;
+      if (Array.isArray(x)) { for (var i = 0; i < x.length && !out; i++) walk(x[i], d + 1); return; }
+      if (x[key] !== undefined) { out = typeof x[key] === 'string' ? x[key] : text(x[key]); return; }
+      for (var k in x) if (x[k] && typeof x[k] === 'object') walk(x[k], d + 1);
+    })(o, 0);
+    return out || '';
+  }
+  function deepObj(o, key) {
+    var out = null;
+    (function walk(x, d) {
+      if (out || !x || typeof x !== 'object' || d > 40) return;
+      if (Array.isArray(x)) { for (var i = 0; i < x.length && !out; i++) walk(x[i], d + 1); return; }
+      if (x[key] && typeof x[key] === 'object') { out = x[key]; return; }
+      for (var k in x) if (x[k] && typeof x[k] === 'object') walk(x[k], d + 1);
+    })(o, 0);
+    return out;
+  }
+    function bestThumb(o) {
+    var list = null;
+    (function walk(x, d) {
+      if (list || !x || typeof x !== 'object' || d > 12) return;
+      if (Array.isArray(x.thumbnails) && x.thumbnails.length) { list = x.thumbnails; return; }
+      if (Array.isArray(x.sources) && x.sources.length && x.sources[0].url) { list = x.sources; return; }
+      for (var k in x) if (x[k] && typeof x[k] === 'object') walk(x[k], d + 1);
+    })(o, 0);
+    if (!list) return '';
+    var u = list[list.length - 1].url || '';
+    return u.indexOf('//') === 0 ? 'https:' + u : u;
+  }
+
+  /** Videos and Shorts in some YouTube data: [{id, title, channelId, channelName, length, meta, short}]. */
+  function videosIn(o) {
+    var out = [], seen = {};
+    (function walk(x, d) {
+      if (!x || typeof x !== 'object' || d > 80) return;
+      if (Array.isArray(x)) { for (var i = 0; i < x.length; i++) walk(x[i], d + 1); return; }
+      var r = x.videoRenderer || x.videoWithContextRenderer || x.compactVideoRenderer || x.gridVideoRenderer;
+      if (r && r.videoId) {
+        if (!seen[r.videoId]) {
+          seen[r.videoId] = 1;
+          var by = r.ownerText || r.shortBylineText || r.longBylineText;
+          out.push({ id: r.videoId, title: text(r.title) || text(r.headline), channelId: firstChannelId(by) || firstChannelId(r.channelThumbnail),
+            channelName: text(by), length: text(r.lengthText) || deepText(r.thumbnailOverlays, 'text'),
+            meta: [text(r.shortViewCountText) || text(r.viewCountText), text(r.publishedTimeText)].filter(Boolean).join(' • '),
+            thumb: bestThumb(r.thumbnail), short: false });
+        }
+        return;
+      }
+      var l = x.lockupViewModel;
+      if (l && l.contentId && /VIDEO/.test(l.contentType || 'VIDEO')) {
+        if (!seen[l.contentId]) {
+          seen[l.contentId] = 1;
+          var md = l.metadata && l.metadata.lockupMetadataViewModel;
+          var rows = [];
+          try {
+            md.metadata.contentMetadataViewModel.metadataRows.forEach(function (row) {
+              rows.push((row.metadataParts || []).map(function (p) { return p.text && p.text.content; }).filter(Boolean).join(' • '));
+            });
+          } catch (e) {}
+          out.push({ id: l.contentId, title: (md && md.title && md.title.content) || '', channelId: firstChannelId(l),
+            channelName: rows[0] || '', length: deepText(l.contentImage, 'text'), meta: rows.slice(1).join(' • '),
+            thumb: bestThumb(l.contentImage), short: false });
+        }
+        return;
+      }
+      var sl = x.shortsLockupViewModel, ri = x.reelItemRenderer;
+      if (sl || ri) {
+        var id = ri ? ri.videoId : (sl.onTap && sl.onTap.innertubeCommand && sl.onTap.innertubeCommand.reelWatchEndpoint
+          && sl.onTap.innertubeCommand.reelWatchEndpoint.videoId);
+        if (id && !seen[id]) {
+          seen[id] = 1;
+          out.push({ id: id, title: ri ? text(ri.headline) : ((sl.overlayMetadata && sl.overlayMetadata.primaryText && sl.overlayMetadata.primaryText.content) || ''),
+            channelId: firstChannelId(ri || sl), channelName: '', length: '', meta: '', thumb: '', short: true });
+        }
+        return;
+      }
+      for (var k in x) if (Object.prototype.hasOwnProperty.call(x, k) && x[k] && typeof x[k] === 'object') walk(x[k], d + 1);
+    })(o, 0);
+    return out;
+  }
+  function continuationOf(o) {
+    var t = null;
+    (function walk(x, d) {
+      if (t || !x || typeof x !== 'object' || d > 60) return;
+      if (x.continuationCommand && x.continuationCommand.token) { t = x.continuationCommand.token; return; }
+      if (Array.isArray(x)) { for (var i = 0; i < x.length; i++) walk(x[i], d + 1); return; }
+      for (var k in x) if (x[k] && typeof x[k] === 'object') walk(x[k], d + 1);
+    })(o, 0);
+    return t;
+  }
+
+  /** YouTube search: up to `pages` pages of results (videos and Shorts). */
+  async function search(query, pages) {
+    var data = await call('search', { query: query });
+    var all = videosIn(data), token = continuationOf(data);
+    for (var p = 1; p < (pages || 1) && token; p++) {
+      try {
+        var more = await call('search', { continuation: token });
+        all = all.concat(videosIn(more));
+        token = continuationOf(more);
+      } catch (e) { break; }
+    }
+    return all;
+  }
+  // The "Search" tab of a channel page.
+  var CHANNEL_SEARCH_PARAMS = 'EgZzZWFyY2g=';
+  async function channelSearch(channelId, query) {
+    try { return videosIn(await call('browse', { browseId: channelId, params: CHANNEL_SEARCH_PARAMS, query: query })); }
+    catch (e) { return []; }
+  }
+  /** Whether the signed-in user has liked a video ('LIKE' / 'DISLIKE' / 'INDIFFERENT'), and its channel. */
+  async function videoInfo(videoId) {
+    var d = await call('next', { videoId: videoId });
+    var owner = deepObj(d, 'videoOwnerRenderer') || deepObj(d, 'reelPlayerHeaderRenderer') || deepObj(d, 'slimOwnerRenderer');
+    return { likeStatus: deepText(d, 'likeStatus') || '', channelId: owner ? firstChannelId(owner) : null };
+  }
+  async function like(videoId, on) {
+    await call(on ? 'like/like' : 'like/removelike', { target: { videoId: videoId } });
+    return true;
+  }
+
   function whenReady(fn) {
     var tries = 0;
     (function wait() {
@@ -277,6 +416,11 @@
     loadFeed: loadFeed,
     channelShorts: channelShorts,
     subscriptionShorts: subscriptionShorts,
-    signedIn: function () { return !!sapisid(); }
+    signedIn: function () { return !!sapisid(); },
+    search: search,
+    channelSearch: channelSearch,
+    videosIn: videosIn,
+    videoInfo: videoInfo,
+    like: like
   };
 })();

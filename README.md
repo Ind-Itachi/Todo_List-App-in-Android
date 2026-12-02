@@ -21,6 +21,12 @@ video playing when the app is minimised or the phone is locked.
   your subscriptions (newest first, then recent ones from each channel, mixed). The next Short is
   pre-loaded so swipes start instantly; the video moves with your finger; tap to pause, drag the
   progress bar to seek, mute, open the channel; Shorts that can't play are dropped automatically.
+- **Search your subscriptions**: YouTube's search box opens the app's Search screen, which combines
+  YouTube's own ranking (subscribed channels only) with a search inside every subscribed channel,
+  shows results as they arrive, highlights your words, lists matching channels and recent searches.
+- **Like / Share / Settings**: Share on YouTube's pages and in Shorts opens Android's share sheet
+  (share-to-app links work too); the Shorts player has Like (synced with your account), Share and
+  Settings (speed, replay or play next, sound).
 - **Liquid glass, cinematic dark saffron**: four colours (night ink `#0C0907`, smoked umber `#1E1610`,
   deep saffron `#FF9933`, temple ivory `#F4E8D4`); a slowly drifting saffron light behind frosted-glass
   bars, chips, menus and cards; feed items rise in and react to scrolling; everything presses in when
@@ -49,7 +55,8 @@ video playing when the app is minimised or the phone is locked.
 | `HomeScreen`, `ChannelStore`, `YouTubeScraper`, `TakeoutImport` | The channel grid, saved subscription list, per-channel search and the Takeout file import. |
 | `assets/subscriptions.js` | Reads the signed-in user's subscriptions (and recent subscription Shorts) with YouTube's own web API. |
 | `assets/theme.js` | Liquid glass, cinematic dark saffron look and touch / scroll animations for YouTube's pages. |
-| `assets/shorts.html` | The app's Shorts player (subscriptions only, pre-loading, glass controls). |
+| `assets/shorts.html` | The app's Shorts player (subscriptions only, pre-loading, like / share / settings, glass controls). |
+| `assets/search.html` | The app's Search screen (YouTube search + search inside every subscribed channel). |
 | `assets/channel_filter.js` | Removes other channels' videos from YouTube's data and blocks their pages / videos. |
 | `assets/adblock.js` + `isAdRequest()` | Strip ad data from YouTube's responses, skip leftover ads, hide ad elements, and block ad servers. |
 | `PlaybackService` | Foreground service (`mediaPlayback`) with a wake lock + Wi-Fi lock, media session, notification and audio focus. |

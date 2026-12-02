@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Search</title>
+<style>
+  :root { --ink: #0C0907; --umber: #1E1610; --saffron: #FF9933; --ivory: #F4E8D4; --ivory-2: rgba(244,232,212,.66);
+    --edge: rgba(244,232,212,.13); --ease: cubic-bezier(.2,.8,.2,1); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--ink); color: var(--ivory); font-family: Roboto, "Segoe UI", Arial, sans-serif; }
+  #bg { position: fixed; inset: -30vmax; z-index: -1; pointer-events: none; will-change: transform;
+    background: radial-gradient(38vmax 38vmax at 22% 18%, rgba(255,153,51,.16), transparent 62%),
+      radial-gradient(46vmax 46vmax at 82% 32%, rgba(140,70,20,.26), transparent 62%),
+      radial-gradient(52vmax 52vmax at 50% 88%, rgba(255,153,51,.09), transparent 62%), var(--ink);
+    animation: drift 28s ease-in-out infinite alternate; }
+  @keyframes drift { 0% { transform: translate3d(0,0,0) rotate(0); } 50% { transform: translate3d(4vmax,-3vmax,0) rotate(8deg); }
+    100% { transform: translate3d(-3vmax,4vmax,0) rotate(-6deg); } }
+  .glass { background: rgba(30,22,16,.5); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid var(--edge); box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 10px 30px -14px rgba(0,0,0,.6); }
+
+  header { position: sticky; top: 0; z-index: 5; padding: 10px 12px; display: flex; gap: 10px; align-items: center;
+    background: rgba(12,9,7,.55); -webkit-backdrop-filter: blur(20px) saturate(170%); backdrop-filter: blur(20px) saturate(170%);
+    border-bottom: 1px solid rgba(244,232,212,.06); }
+  .icon-btn { width: 44px; height: 44px; flex: none; border-radius: 22px; display: flex; align-items: center; justify-content: center;
+    transition: transform .18s var(--ease), background .2s; }
+  .icon-btn:active { transform: scale(.86); background: rgba(255,153,51,.25); }
+  .icon-btn svg { width: 22px; height: 22px; fill: var(--ivory); }
+  form { flex: 1; display: flex; align-items: center; height: 44px; border-radius: 22px; padding: 0 6px 0 16px; }
+  input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--ivory); font-size: 16px; }
+  input::placeholder { color: var(--ivory-2); }
+  #clear { width: 34px; height: 34px; }
+  #status { display: flex; align-items: center; gap: 10px; padding: 10px 16px 4px; font-size: 13px; color: var(--ivory-2); min-height: 32px; }
+  #status .bar { flex: 1; height: 3px; border-radius: 2px; background: rgba(244,232,212,.1); overflow: hidden; max-width: 120px; }
+  #status .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #E07A12, var(--saffron), #FFC27A); transition: width .3s var(--ease); }
+  #status.done .bar { display: none; }
+
+  .section { padding: 6px 16px 2px; font-size: 13px; font-weight: 600; letter-spacing: .4px; color: #FFB866; text-transform: uppercase; }
+  #channels { display: flex; gap: 10px; overflow-x: auto; padding: 8px 16px 6px; scrollbar-width: none; }
+  #channels::-webkit-scrollbar { display: none; }
+  .ch { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: 24px; font-size: 14px;
+    transition: transform .18s var(--ease); animation: rise .45s var(--ease) both; }
+  .ch:active { transform: scale(.93); }
+  .ch img { width: 30px; height: 30px; border-radius: 15px; object-fit: cover; background: var(--umber); }
+
+  #results { padding: 6px 12px 40px; }
+  #top, #more { display: flex; flex-direction: column; gap: 12px; }
+  #top:not(:empty) { margin-bottom: 12px; }
+  .card { border-radius: 22px; overflow: hidden; transition: transform .18s var(--ease); animation: rise .5s var(--ease) both; }
+  .card:active { transform: scale(.975); }
+  .thumb { position: relative; aspect-ratio: 16 / 9; background: var(--umber) center / cover no-repeat; }
+  .thumb.short { aspect-ratio: 16 / 10; background-size: contain; }
+  .badge { position: absolute; right: 10px; bottom: 10px; padding: 3px 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    background: rgba(12,9,7,.7); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  .badge.short { left: 10px; right: auto; background: linear-gradient(135deg, #FFC27A, var(--saffron) 55%, #E07A12); color: var(--ink); }
+  .body { display: flex; gap: 12px; padding: 12px 14px 14px; }
+  .body img { width: 36px; height: 36px; border-radius: 18px; object-fit: cover; flex: none; background: var(--umber); box-shadow: 0 0 0 2px rgba(255,153,51,.5); }
+  .initial { flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700;
+    color: var(--ink); background: linear-gradient(135deg, #FFC27A, var(--saffron) 55%, #E07A12); }
+  .title { font-size: 15px; line-height: 1.35; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sub { margin-top: 4px; font-size: 13px; color: var(--ivory-2); }
+  mark { background: none; color: #FFB866; font-weight: 600; }
+  .skeleton { height: 280px; border-radius: 22px; background: linear-gradient(110deg, rgba(244,232,212,.04) 30%, rgba(244,232,212,.09) 50%, rgba(244,232,212,.04) 70%);
+    background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @keyframes rise { from { opacity: 0; transform: translate3d(0,18px,0) scale(.98); } to { opacity: 1; transform: none; } }
+  #empty { display: none; margin: 40px 20px; padding: 26px; border-radius: 26px; text-align: center; color: var(--ivory-2); line-height: 1.45; }
+  #recent { padding: 4px 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .recent { padding: 8px 14px; border-radius: 18px; font-size: 14px; transition: transform .15s var(--ease); }
+  .recent:active { transform: scale(.93); }
+  .ripple { position: fixed; z-index: 99; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255,153,51,.42), rgba(255,153,51,0) 70%); animation: ripple .6s var(--ease) forwards; }
+  @keyframes ripple { from { transform: scale(.4); opacity: 1; } to { transform: scale(7); opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<header>
+  <div class="icon-btn glass" id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></div>
+  <form id="form" class="glass" autocomplete="off">
+    <input id="q" type="search" enterkeyhint="search" placeholder="Search your subscriptions">
+    <div class="icon-btn" id="clear" aria-label="Clear"><svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></div>
+  </form>
+</header>
+<div id="status"><span id="status-text"></span><div class="bar"><i id="progress"></i></div></div>
+<div id="channels-wrap" style="display:none"><div class="section">Channels</div><div id="channels"></div></div>
+<div id="recent-wrap" style="display:none"><div class="section">Recent searches</div><div id="recent"></div></div>
+<div id="videos-head" class="section" style="display:none">Videos</div>
+<div id="results"><div id="top"></div><div id="more"></div></div>
+<div id="empty" class="glass"></div>
+
+<script>/*__SUBSCRIPTIONS_JS__*/</script>
+<script>
+(function () {
+  'use strict';
+  var START_QUERY = /*__QUERY__*/'';
+  var $ = function (id) { return document.getElementById(id); };
+  var bridge = window.YTBridge || {};
+  function call(name) {
+    try { return bridge[name] ? bridge[name].apply(bridge, Array.prototype.slice.call(arguments, 1)) : undefined; } catch (e) { return undefined; }
+  }
+  var channels = [];
+  try { channels = JSON.parse(call('channelsJson') || '[]'); } catch (e) {}
+  var byId = {};
+  channels.forEach(function (c) { byId[c.id] = c; });
+
+  var generation = 0, shown = {}, count = 0;
+
+  function esc(s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function words(q) { return q.toLowerCase().split(/\s+/).filter(function (w) { return w.length > 1; }); }
+  function highlight(text, q) {
+    var out = esc(text);
+    words(q).forEach(function (w) {
+      var re = new RegExp('(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+      out = out.replace(re, '<mark>$1</mark>');
+    });
+    return out;
+  }
+  function setStatus(text, fraction, done) {
+    $('status-text').textContent = text;
+    $('progress').style.width = Math.round((fraction || 0) * 100) + '%';
+    $('status').classList.toggle('done', !!done);
+  }
+
+  // ---- Recent searches ------------------------------------------------------------
+  function recent() { try { return JSON.parse(localStorage.getItem('__ytRecentSearches') || '[]'); } catch (e) { return []; } }
+  function remember(q) {
+    var list = recent().filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); });
+    list.unshift(q);
+    try { localStorage.setItem('__ytRecentSearches', JSON.stringify(list.slice(0, 12))); } catch (e) {}
+  }
+  function showRecent() {
+    var list = recent();
+    $('recent-wrap').style.display = list.length ? '' : 'none';
+    $('recent').innerHTML = '';
+    list.forEach(function (q) {
+      var c = document.createElement('div');
+      c.className = 'recent glass';
+      c.textContent = q;
+      c.addEventListener('click', function () { $('q').value = q; run(q); });
+      $('recent').appendChild(c);
+    });
+  }
+
+  // ---- Rendering -------------------------------------------------------------------
+  // Channel logo, or its first letter on saffron when there is no logo.
+  function avatar(c, size) {
+    if (c.avatar) return '<img src="' + esc(c.avatar) + '" alt="" style="width:' + size + 'px;height:' + size + 'px">';
+    var letter = esc(((c.name || '?').trim()[0] || '?').toUpperCase());
+    return '<span class="initial" style="width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.45) + 'px">' + letter + '</span>';
+  }
+  function thumbFor(v) {
+    return v.thumb || ('https://i.ytimg.com/vi/' + v.id + (v.short ? '/oardefault.jpg' : '/hqdefault.jpg'));
+  }
+  function addResult(v, q, best) {
+    if (!v || !v.id || shown[v.id]) return;
+    var ch = v.channelId ? byId[v.channelId] : null;
+    if (!ch) return; // only subscribed channels
+    shown[v.id] = 1;
+    count++;
+    $('videos-head').style.display = '';
+    var skel = document.querySelector('.skeleton');
+    if (skel) skel.remove();
+    var card = document.createElement('div');
+    card.className = 'card glass';
+    card.style.animationDelay = Math.min(count, 6) * 40 + 'ms';
+    card.innerHTML =
+      '<div class="thumb' + (v.short ? ' short' : '') + '" style="background-image:url(\'' + esc(thumbFor(v)) + '\')">' +
+        (v.short ? '<span class="badge short">SHORTS</span>' : (v.length ? '<span class="badge">' + esc(v.length) + '</span>' : '')) +
+      '</div>' +
+      '<div class="body">' + avatar(ch, 36) +
+        '<div><div class="title">' + highlight(v.title, q) + '</div>' +
+        '<div class="sub">' + esc(ch.name) + (v.meta ? ' • ' + esc(v.meta) : '') + '</div></div></div>';
+    card.addEventListener('click', function () {
+      call('haptic');
+      if (v.short) call('openShortFromSearch', v.id);
+      else call('openVideo', v.id);
+    });
+    $(best ? 'top' : 'more').appendChild(card);
+  }
+
+  function showChannels(q) {
+    var ws = words(q);
+    var matches = channels.filter(function (c) {
+      var n = (c.name || '').toLowerCase();
+      return ws.length && ws.every(function (w) { return n.indexOf(w) >= 0; });
+    });
+    $('channels-wrap').style.display = matches.length ? '' : 'none';
+    $('channels').innerHTML = '';
+    matches.slice(0, 12).forEach(function (c, i) {
+      var el = document.createElement('div');
+      el.className = 'ch glass';
+      el.style.animationDelay = i * 40 + 'ms';
+      el.innerHTML = avatar(c, 30) + '<span>' + esc(c.name) + '</span>';
+      el.addEventListener('click', function () { call('haptic'); call('openChannel', c.id); });
+      $('channels').appendChild(el);
+    });
+    return matches;
+  }
+
+  // ---- Searching -------------------------------------------------------------------
+  // 1) YouTube's own search (best ranking), keeping only subscribed channels.
+  // 2) The search inside every subscribed channel (finds what 1 misses), channels whose
+  //    name matches the query first; shown as each answer arrives.
+  async function run(q) {
+    q = (q || '').trim();
+    if (!q) return;
+    var gen = ++generation;
+    remember(q);
+    $('recent-wrap').style.display = 'none';
+    $('top').innerHTML = '';
+    $('more').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+    $('empty').style.display = 'none';
+    $('videos-head').style.display = 'none';
+    shown = {}; count = 0;
+    window.scrollTo(0, 0);
+    if (!window.__ytSubs || !channels.length) {
+      finish(gen, q);
+      return;
+    }
+    var matched = showChannels(q);
+    var order = matched.concat(channels.filter(function (c) { return matched.indexOf(c) < 0; })).slice(0, 80);
+    var total = order.length + 1, doneCount = 0;
+    setStatus('Searching your subscriptions…', 0.05);
+
+    var global = window.__ytSubs.search(q, 3).then(function (list) {
+      if (gen !== generation) return;
+      list.forEach(function (v) { addResult(v, q, true); });
+    }).catch(function () {}).then(function () { tick(); });
+
+    function tick() {
+      doneCount++;
+      if (gen === generation) setStatus('Searching ' + order.length + ' channels… (' + count + ' found)', doneCount / total);
+    }
+
+    var queue = order.slice();
+    async function worker() {
+      while (queue.length && gen === generation) {
+        var c = queue.shift();
+        var list = await window.__ytSubs.channelSearch(c.id, q);
+        if (gen !== generation) return;
+        // Channel searches can list videos from elsewhere; keep the channel's own.
+        list.slice(0, 8).forEach(function (v) { if (!v.channelId) v.channelId = c.id; if (v.channelId === c.id) addResult(v, q, false); });
+        tick();
+      }
+    }
+    var workers = [];
+    for (var i = 0; i < 6; i++) workers.push(worker());
+    await Promise.all(workers.concat([global]));
+    finish(gen, q);
+  }
+
+  function finish(gen, q) {
+    if (gen !== generation) return;
+    document.querySelectorAll('.skeleton').forEach(function (s) { s.remove(); });
+    if (!count) {
+      $('empty').style.display = 'block';
+      $('empty').textContent = channels.length
+        ? 'No videos found in your subscribed channels for “' + q + '”. Try other words.'
+        : 'Sign in to YouTube first, then search your subscribed channels here.';
+      setStatus('', 1, true);
+    } else {
+      setStatus(count + ' videos from your subscriptions', 1, true);
+    }
+  }
+
+  // ---- Wiring ----------------------------------------------------------------------
+  $('form').addEventListener('submit', function (e) { e.preventDefault(); $('q').blur(); run($('q').value); });
+  $('clear').addEventListener('click', function () { $('q').value = ''; $('q').focus(); showRecent(); });
+  $('back').addEventListener('click', function () { call('closePanel'); });
+  document.addEventListener('pointerdown', function (e) {
+    var r = document.createElement('div');
+    r.className = 'ripple';
+    r.style.left = e.clientX + 'px';
+    r.style.top = e.clientY + 'px';
+    document.body.appendChild(r);
+    setTimeout(function () { r.remove(); }, 650);
+  }, { passive: true });
+
+  if (START_QUERY) { $('q').value = START_QUERY; run(START_QUERY); }
+  else { showRecent(); setStatus('', 0, true); setTimeout(function () { $('q').focus(); }, 300); }
+})();
+</script>
+</body>
+</html>

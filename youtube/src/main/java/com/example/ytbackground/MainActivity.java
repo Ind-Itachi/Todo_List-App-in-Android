@@ -92,6 +92,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private static final String YOUTUBE_HOME = "https://m.youtube.com/";
     /** Address the Shorts player page runs at (so it can use the YouTube login). */
     private static final String SHORTS_URL = "https://m.youtube.com/satsang-shorts";
+    private static final String SEARCH_URL = "https://m.youtube.com/satsang-search";
     /** A light YouTube page to run the subscription reader in. */
     private static final String SYNC_PAGE_URL = "https://m.youtube.com/feed/channels";
     private static final long AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000L;
@@ -106,7 +107,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     /** The app's Shorts player (shorts.html), shown over YouTube's pages. */
     private BackgroundWebView shortsWebView;
     private View shortsPane;
+    /** The panel (shortsWebView) is showing; panelKind says which screen is in it. */
     private boolean shortsOpen;
+    private String panelKind = "";
     private SwipeRefreshLayout refresh;
     private View loadingOverlay;
     private ObjectAnimator logoPulse;
@@ -296,14 +299,30 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             // Leave YouTube's own Shorts page behind.
             if (webView.canGoBack()) webView.goBack();
             else showHome();
-        } else if (nowPlaying) {
+        } else if (nowPlaying && !shortsOpen) {
             pause();
         }
         String id = startId != null && startId.matches("[\\w-]{11}") ? startId : null;
         String html = readAsset("shorts.html")
                 .replace("/*__SUBSCRIPTIONS_JS__*/", readAsset("subscriptions.js"))
                 .replace("/*__START_ID__*/null", id == null ? "null" : JSONObject.quote(id));
-        shortsWebView.loadDataWithBaseURL(SHORTS_URL, html, "text/html", "utf-8", null);
+        showPanel("shorts", SHORTS_URL, html);
+    }
+
+    /** Opens the app's Search screen (searches every subscribed channel). */
+    private void openSearch(@Nullable String query, boolean fromYouTubeResultsPage) {
+        if (fromYouTubeResultsPage && webView.canGoBack()) webView.goBack(); // leave YouTube's results page
+        String q = query == null ? "" : query.trim();
+        String html = readAsset("search.html")
+                .replace("/*__SUBSCRIPTIONS_JS__*/", readAsset("subscriptions.js"))
+                .replace("/*__QUERY__*/''", JSONObject.quote(q));
+        showPanel("search", SEARCH_URL, html);
+    }
+
+    /** Shows a screen (Shorts player / Search) in the panel that slides up over YouTube. */
+    private void showPanel(String kind, String baseUrl, String html) {
+        panelKind = kind;
+        shortsWebView.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null);
         if (!shortsOpen) {
             shortsOpen = true;
             shortsPane.setVisibility(View.VISIBLE);
@@ -317,9 +336,12 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private void closeShorts() {
         if (!shortsOpen) return;
         shortsOpen = false;
-        PlaybackService.stop();
-        nowTitle = "";
-        nowPlaying = false;
+        if ("shorts".equals(panelKind)) {
+            PlaybackService.stop();
+            nowTitle = "";
+            nowPlaying = false;
+        }
+        panelKind = "";
         shortsPane.animate().alpha(0f).translationY(shortsPane.getHeight() * 0.25f).setDuration(260)
                 .setInterpolator(new DecelerateInterpolator())
                 .setListener(new AnimatorListenerAdapter() {
@@ -762,12 +784,24 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             return true;
         }
         if (scheme.equals("intent")) {
-            // YouTube tries to hand videos off to the official app; stay here instead.
             try {
                 Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
                 String fallback = intent.getStringExtra("browser_fallback_url");
-                if (fallback != null && isInternalHost(Uri.parse(fallback).getHost())) {
-                    webView.loadUrl(fallback);
+                String pkg = intent.getPackage();
+                if (pkg != null && pkg.startsWith("com.google.android.youtube")) {
+                    // YouTube tries to hand the video off to its own app: stay here instead.
+                    if (fallback != null && isInternalHost(Uri.parse(fallback).getHost())) webView.loadUrl(fallback);
+                    return true;
+                }
+                // Share-to-app links (WhatsApp, Telegram, ...): open that app, safely.
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.setComponent(null);
+                intent.setSelector(null);
+                try {
+                    startActivity(intent);
+                } catch (ActivityNotFoundException e) {
+                    if (fallback != null) openExternally(Uri.parse(fallback));
+                    else Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show();
                 }
             } catch (Exception ignored) {
             }
@@ -911,7 +945,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
 
     /** Sends a control to whichever player is in front: the Shorts player or YouTube's page. */
     private void control(String call) {
-        if (shortsOpen && shortsWebView != null) {
+        if (shortsOpen && "shorts".equals(panelKind) && shortsWebView != null) {
             shortsWebView.evaluateJavascript("window.__shorts && __shorts." + call, null);
         } else if (webView != null) {
             webView.evaluateJavascript("window.__ytbg && __ytbg." + call, null);
@@ -1020,6 +1054,66 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         @JavascriptInterface
         public void closeShorts() {
             runOnUiThread(MainActivity.this::closeShorts);
+        }
+
+        @JavascriptInterface
+        public void closePanel() {
+            runOnUiThread(MainActivity.this::closeShorts);
+        }
+
+        /** YouTube's search box (signed in), or the app's Search screen. */
+        @JavascriptInterface
+        public void openSearch(String query, boolean fromYouTubeResultsPage) {
+            runOnUiThread(() -> MainActivity.this.openSearch(query, fromYouTubeResultsPage && !fromShorts));
+        }
+
+        /** A video picked on the Search screen: play it in YouTube's page. */
+        @JavascriptInterface
+        public void openVideo(String videoId) {
+            if (videoId == null || !videoId.matches("[\\w-]{11}")) return;
+            runOnUiThread(() -> {
+                MainActivity.this.closeShorts();
+                showBrowser();
+                webView.loadUrl("https://m.youtube.com/watch?v=" + videoId);
+            });
+        }
+
+        /** A Short picked on the Search screen: play it in the Shorts player. */
+        @JavascriptInterface
+        public void openShortFromSearch(String videoId) {
+            runOnUiThread(() -> MainActivity.this.openShorts(videoId, false));
+        }
+
+        /** Share (YouTube's Share button, the Shorts player): Android's share sheet. */
+        @JavascriptInterface
+        public void share(String title, String text, String url) {
+            runOnUiThread(() -> {
+                String body = (text == null || text.isEmpty() ? "" : text + "\n") + (url == null ? "" : url);
+                Intent send = new Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, body.trim());
+                if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
+                try {
+                    startActivity(Intent.createChooser(send, title == null || title.isEmpty() ? null : title));
+                } catch (ActivityNotFoundException e) {
+                    Toast.makeText(MainActivity.this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        /** "Copy link" when the page can't use the clipboard itself. */
+        @JavascriptInterface
+        public void copyText(String text) {
+            if (text == null) return;
+            runOnUiThread(() -> {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm == null) return;
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("link", text));
+                if (Build.VERSION.SDK_INT < 33) {
+                    Toast.makeText(MainActivity.this, R.string.copied, Toast.LENGTH_SHORT).show();
+                }
+            });
         }
 
         /** The channel button in the Shorts player. */

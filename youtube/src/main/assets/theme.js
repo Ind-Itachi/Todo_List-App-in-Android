@@ -78,8 +78,7 @@
     'ytm-compact-channel-renderer, ytm-channel-list-item-renderer, ytm-playlist-video-renderer';
   var PLAYER_BUTTONS = 'button.player-control-play-pause-icon, .player-controls-middle button, .player-middle-controls button, ' +
     '.player-controls-top button, .player-controls-top .icon-button, .player-controls-bottom .icon-button, ' +
-    'ytm-custom-control .icon-button, .fullscreen-icon, .ytm-autonav-toggle-button-container, ' +
-    '.ytp-large-play-button, .ytp-chrome-controls .ytp-button';
+    'ytm-custom-control .icon-button, .fullscreen-icon, .ytm-autonav-toggle-button-container';
   var THUMBS = 'ytm-thumbnail-cover, .media-item-thumbnail-container, .video-thumbnail-container-large, ' +
     '.video-thumbnail-container-compact, yt-thumbnail-view-model, .shortsLockupViewModelHostThumbnailContainer, ' +
     '.reel-item-thumbnail, ytm-shorts-lockup-view-model .shortsLockupViewModelHostThumbnail';
@@ -100,12 +99,16 @@
     '  100% { transform: translate3d(-3vmax,4vmax,0) rotate(-6deg); } }',
 
     // Glass top bar (firms up as you scroll) and tab bar.
+    // The frosted blur sits on a ::before layer, never on the bar itself: a blur on an
+    // element changes where pop-ups inside it are placed (search box, menus).
     'ytm-mobile-topbar-renderer, header.mobile-topbar-header, #header-bar {',
-    '  background: rgba(18,13,10, calc(.30 + .50 * var(--sg-scroll))) !important; ' + GLASS,
+    '  background: rgba(18,13,10, calc(.30 + .50 * var(--sg-scroll))) !important; isolation: isolate;',
     '  border-bottom: 1px solid ' + ivory(0.07) + ' !important; box-shadow: 0 8px 24px -16px rgba(0,0,0, calc(.9 * var(--sg-scroll))) !important;',
     '  transition: background .25s ease, box-shadow .25s ease; }',
-    'ytm-pivot-bar-renderer { background: ' + umber(0.55) + ' !important; ' + GLASS,
+    'ytm-pivot-bar-renderer { background: ' + umber(0.55) + ' !important; isolation: isolate;',
     '  border-top: 1px solid ' + ivory(0.08) + ' !important; box-shadow: 0 -10px 30px -18px ' + saffron(0.35) + ' !important; }',
+    'ytm-mobile-topbar-renderer::before, header.mobile-topbar-header::before, ytm-pivot-bar-renderer::before {',
+    '  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; ' + GLASS + ' }',
     // Tabs: icons stay crisp. Only the icon / label colour changes (never every inner
     // shape, which turned filled icons into solid blobs); the selected tab sits on a
     // small saffron-tinted glass capsule.
@@ -131,10 +134,11 @@
     'yt-chip-cloud-chip-renderer[selected] #chip-container {',
     '  background: linear-gradient(135deg, #FFC27A, ' + SAFFRON + ' 55%, #E07A12) !important; color: ' + INK + ' !important; border-color: transparent !important; }',
 
-    // Menus, sheets and dialogs as glass.
-    'ytm-menu-popup-renderer, bottom-sheet-container, ytm-bottom-sheet-renderer, .bottom-sheet-container, tp-yt-paper-dialog,',
-    'ytm-engagement-panel, .engagement-panel-container, ytm-dialog, .dialog-container {',
-    '  background: ' + umber(0.82) + ' !important; ' + GLASS + ' border: 1px solid ' + ivory(0.10) + ' !important; border-radius: 22px 22px 0 0 !important; }',
+    // Menus, sheets (player settings, share) and dialogs: warm glass tint only.
+    // No blur or layout changes here, so YouTube can position and open them normally.
+    'ytm-menu-popup-renderer, .bottom-sheet-layout, .bottom-sheet-media-menu-item, ytm-bottom-sheet-renderer .bottom-sheet-layout,',
+    'tp-yt-paper-dialog, ytm-dialog .dialog-body, .dialog-container .dialog {',
+    '  background-color: ' + umber(0.96) + ' !important; }',
 
     // Feed items: rise in; press in when touched.
     ITEMS + ' { animation: sgRise .55s ' + EASE + ' backwards; transition: transform .18s ' + EASE + '; transform-origin: 50% 40%; }',
@@ -179,9 +183,8 @@
     '  transition: transform .18s ' + EASE + ', background .2s ease !important; }',
     PLAYER_BUTTONS.split(', ').map(function (s) { return s + ':active'; }).join(', ') + ' {',
     '  transform: scale(.88) !important; background: ' + saffron(0.30) + ' !important; }',
-    'button.player-control-play-pause-icon, .player-middle-controls .player-control-play-pause-icon, .ytp-large-play-button {',
+    'button.player-control-play-pause-icon, .player-middle-controls .player-control-play-pause-icon {',
     '  box-shadow: 0 0 0 1px ' + saffron(0.35) + ', 0 0 26px -6px ' + saffron(0.55) + ', inset 0 1px 0 ' + ivory(0.12) + ' !important; }',
-    '.ytp-large-play-button-bg { fill: transparent !important; }',
     '.player-controls-bottom .ytm-time-display, .ytm-time-display, .ytp-time-display {',
     '  background: ' + umber(0.45) + ' !important; ' + GLASS + ' border: 1px solid ' + ivory(0.12) + ' !important;',
     '  border-radius: 12px !important; padding: 2px 10px !important; }',
@@ -206,6 +209,18 @@
     '::selection { background: ' + saffron(0.35) + '; }',
     '@media (prefers-reduced-motion: reduce) { #__sgLiquid, ' + ITEMS + ' { animation: none !important; } }'
   ].join('\n');
+
+  // The YouTube players inside the app's Shorts screen (embeds with controls=0):
+  // the app draws its own controls, so hide every overlay YouTube would show there
+  // (big play button, pause/play flash, title, logo, end screens, "more videos").
+  if (location.pathname.indexOf('/embed/') === 0 && /[?&]controls=0/.test(location.search)) {
+    css += '\n.ytp-large-play-button, .ytp-bezel, .ytp-bezel-text-wrapper, .ytp-bezel-text-hide, .ytp-pause-overlay,' +
+      ' .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark, .ytp-title,' +
+      ' .ytp-show-cards-title, .ytp-impression-link, .ytp-youtube-button, .ytp-ce-element, .ytp-cards-teaser,' +
+      ' .ytp-paid-content-overlay, .ytp-spinner, .ytp-contextmenu, .ytp-endscreen-content, .ytp-autonav-endscreen,' +
+      ' .ytp-cued-thumbnail-overlay, .ytp-overflow-button, .ytp-share-button, .ytp-watch-later-button' +
+      ' { display: none !important; opacity: 0 !important; }';
+  }
 
   function forceDark() {
     var root = document.documentElement;

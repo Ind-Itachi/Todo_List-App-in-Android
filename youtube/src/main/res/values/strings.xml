@@ -41,4 +41,5 @@
     <string name="search_need_channels">Sign in first, then search your subscribed channels here.</string>
     <string name="back">Back</string>
     <string name="loading">Loading your subscriptions…</string>
+    <string name="copied">Link copied</string>
 </resources>

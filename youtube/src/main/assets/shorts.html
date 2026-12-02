@@ -59,7 +59,26 @@
     display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
   #title { font-weight: 600; font-size: 18px; letter-spacing: .3px; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
   #title b { color: var(--saffron); }
-  #side { position: fixed; z-index: 5; right: 12px; bottom: 150px; display: flex; flex-direction: column; gap: 14px; pointer-events: none; }
+  #side { position: fixed; z-index: 5; right: 10px; bottom: 120px; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
+  .act { display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+  .act span { font-size: 12px; font-weight: 500; text-shadow: 0 1px 6px rgba(0,0,0,.7); }
+  #like.on { color: var(--saffron); background: rgba(255,153,51,.18); border-color: rgba(255,153,51,.45); }
+  #like.on svg { animation: likePop .45s var(--ease); }
+  @keyframes likePop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+  #sheet-scrim { position: fixed; inset: 0; z-index: 10; background: rgba(12,9,7,.45); opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #sheet-scrim.on { opacity: 1; pointer-events: auto; }
+  #sheet { position: fixed; z-index: 11; left: 8px; right: 8px; bottom: 8px; border-radius: 26px; padding: 10px 18px 20px;
+    transform: translateY(110%); transition: transform .35s var(--ease); background: rgba(30,22,16,.72); }
+  #sheet.on { transform: none; }
+  #sheet .grab { width: 40px; height: 4px; border-radius: 2px; background: rgba(244,232,212,.3); margin: 0 auto 10px; }
+  #sheet .row { padding: 10px 0; border-top: 1px solid rgba(244,232,212,.08); }
+  #sheet .row:first-of-type { border-top: 0; }
+  #sheet .label { font-size: 13px; color: var(--ivory-2); margin-bottom: 8px; }
+  #sheet .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 8px 14px; border-radius: 18px; font-size: 14px; background: rgba(244,232,212,.08); border: 1px solid rgba(244,232,212,.12);
+    transition: transform .15s var(--ease), background .2s; }
+  .chip:active { transform: scale(.92); }
+  .chip.on { background: linear-gradient(135deg, #FFC27A, var(--saffron) 55%, #E07A12); color: var(--ink); border-color: transparent; font-weight: 600; }
   #info { position: fixed; z-index: 5; left: 12px; right: 72px; bottom: 34px; border-radius: 22px; padding: 12px 14px;
     pointer-events: auto; transition: transform .35s var(--ease), opacity .35s var(--ease); }
   #info.swap { transform: translateY(14px); opacity: 0; }
@@ -121,14 +140,23 @@
     <div class="btn glass" id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path id="mute-icon" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.47 4.47 0 0016.5 12zM14 3.23v2.06a7 7 0 010 13.42v2.06A9 9 0 0014 3.23z"/></svg></div>
   </div>
   <div id="side">
-    <div class="btn glass" id="play" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path id="play-icon" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></div>
-    <div class="btn glass" id="next" aria-label="Next Short"><svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></div>
+    <div class="act"><div class="btn glass" id="like" aria-label="Like"><svg viewBox="0 0 24 24"><path id="like-icon" d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg></div><span>Like</span></div>
+    <div class="act"><div class="btn glass" id="share" aria-label="Share"><svg viewBox="0 0 24 24"><path d="M14 9V5l7 7-7 7v-4.1c-5 0-8.5 1.6-11 5.1 1-5 4-10 11-11z"/></svg></div><span>Share</span></div>
+    <div class="act"><div class="btn glass" id="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg></div><span>Settings</span></div>
+    <div class="act"><div class="btn glass" id="next" aria-label="Next Short"><svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></div></div>
   </div>
   <div id="info" class="glass">
     <div id="chan"><img id="avatar" alt=""><span id="cname"></span></div>
     <div id="vtitle"></div>
   </div>
   <div id="bar"><div id="track"><div id="fill"></div></div></div>
+</div>
+<div id="sheet-scrim"></div>
+<div id="sheet" class="glass">
+  <div class="grab"></div>
+  <div class="row"><div class="label">Playback speed</div><div class="chips" id="speed-chips"></div></div>
+  <div class="row"><div class="label">When a Short ends</div><div class="chips" id="end-chips"></div></div>
+  <div class="row"><div class="label">Sound</div><div class="chips" id="sound-chips"></div></div>
 </div>
 <div id="pop" class="glass"><svg viewBox="0 0 24 24"><path id="pop-icon" d="M8 5v14l11-7z"/></svg></div>
 <div id="spin"></div>
@@ -143,6 +171,7 @@
   'use strict';
   var START_ID = /*__START_ID__*/null;
   var PLAY = 'M8 5v14l11-7z', PAUSE = 'M6 19h4V5H6v14zm8-14v14h4V5h-4z';
+  var LIKE = 'M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z';
   var SOUND = 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.47 4.47 0 0016.5 12zM14 3.23v2.06a7 7 0 010 13.42v2.06A9 9 0 0014 3.23z';
   var MUTED = 'M16.5 12A4.5 4.5 0 0014 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0021 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 003.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z';
   var $ = function (id) { return document.getElementById(id); };
@@ -248,6 +277,19 @@
     else $('spin').classList.remove('on');
   }
 
+  // Fade the video in only once frames are moving, so YouTube's own start-up
+  // overlays (play / pause flash) are never seen; the thumbnail shows until then.
+  function revealWhenRolling(p) {
+    if (p.el.classList.contains('show')) return;
+    var started = Date.now(), from = p.yt.getCurrentTime ? p.yt.getCurrentTime() : 0;
+    (function check() {
+      if (p.role !== 'active' || p.el.classList.contains('show')) return;
+      var t = p.yt.getCurrentTime ? p.yt.getCurrentTime() : 0;
+      if (t - from > 0.12 || Date.now() - started > 900) p.el.classList.add('show');
+      else setTimeout(check, 60);
+    })();
+  }
+
   function onState(p, s) {
     if (p.role === 'preload') {
       // Muted warm-up: stop at the start once it can play.
@@ -256,17 +298,16 @@
     }
     if (p.role !== 'active') return;
     if (s === YT.PlayerState.PLAYING) {
-      p.el.classList.add('show');
+      revealWhenRolling(p);
       spinner(false);
-      setPlayIcon(true);
       report(true);
     } else if (s === YT.PlayerState.BUFFERING || s === YT.PlayerState.UNSTARTED) {
       spinner(true);
     } else if (s === YT.PlayerState.ENDED) {
-      p.yt.seekTo(0, true); p.yt.playVideo(); // loop, like YouTube Shorts
+      if (settings.end === 'next' && current < items.length - 1) goTo(current + 1);
+      else { p.yt.seekTo(0, true); p.yt.playVideo(); } // loop, like YouTube Shorts
     } else if (s === YT.PlayerState.PAUSED) {
       spinner(false);
-      setPlayIcon(false);
       report(false);
     }
   }
@@ -313,6 +354,7 @@
     p.el.style.zIndex = '2';
     if (muted) p.yt.mute(); else p.yt.unMute();
     p.yt.setVolume(100);
+    try { p.yt.setPlaybackRate(settings.speed); } catch (e) {}
     if (p.id === id && p.primed) {
       p.yt.seekTo(0, true);
       p.yt.playVideo();
@@ -352,6 +394,7 @@
     stage.style.transform = 'translate3d(0,0,0)';
     lazyThumbs();
     showInfo(items[idx]);
+    loadVideoInfo(items[idx]);
     if (changed) call('haptic');
     if (initDone && items.length - idx < 5) loadMore();
     if (!apiReady) return;
@@ -365,7 +408,6 @@
       if (p !== target) { p.role = 'idle'; p.el.classList.remove('show'); try { p.yt.pauseVideo(); } catch (e) {} }
     });
     startActive(target, id);
-    if (target.primed) target.el.classList.add('show');
     setTimeout(preload, 400);
   }
 
@@ -401,7 +443,6 @@
   }
 
   // ---- Controls -----------------------------------------------------------------
-  function setPlayIcon(playing) { $('play-icon').setAttribute('d', playing ? PAUSE : PLAY); }
   function popIcon(path) {
     var pop = $('pop');
     $('pop-icon').setAttribute('d', path);
@@ -414,6 +455,80 @@
     else { p.yt.playVideo(); popIcon(PLAY); }
     call('haptic');
   }
+  // ---- Settings (speed, end of Short, sound) ------------------------------------
+  var settings = { speed: 1, end: 'loop' };
+  try { var saved = JSON.parse(localStorage.getItem('__ytShortsSettings') || '{}'); if (saved.speed) settings.speed = saved.speed; if (saved.end) settings.end = saved.end; } catch (e) {}
+  function saveSettings() { try { localStorage.setItem('__ytShortsSettings', JSON.stringify(settings)); } catch (e) {} }
+  function chips(boxId, options, isOn, onPick) {
+    var box = $(boxId);
+    box.innerHTML = '';
+    options.forEach(function (o) {
+      var c = document.createElement('div');
+      c.className = 'chip' + (isOn(o.value) ? ' on' : '');
+      c.textContent = o.label;
+      c.addEventListener('click', function () { onPick(o.value); renderSettings(); call('haptic'); });
+      box.appendChild(c);
+    });
+  }
+  function renderSettings() {
+    chips('speed-chips', [0.75, 1, 1.25, 1.5, 2].map(function (v) { return { value: v, label: v === 1 ? 'Normal' : v + '\u00d7' }; }),
+      function (v) { return settings.speed === v; },
+      function (v) { settings.speed = v; saveSettings(); var p = activePlayer(); if (p) try { p.yt.setPlaybackRate(v); } catch (e) {} });
+    chips('end-chips', [{ value: 'loop', label: 'Replay' }, { value: 'next', label: 'Play next' }],
+      function (v) { return settings.end === v; }, function (v) { settings.end = v; saveSettings(); });
+    chips('sound-chips', [{ value: false, label: 'On' }, { value: true, label: 'Off' }],
+      function (v) { return muted === v; }, function (v) { setMuted(v); });
+  }
+  function openSheet(on) {
+    $('sheet').classList.toggle('on', on);
+    $('sheet-scrim').classList.toggle('on', on);
+    if (on) renderSettings();
+  }
+  $('settings').addEventListener('click', function () { openSheet(true); call('haptic'); });
+  $('sheet-scrim').addEventListener('click', function () { openSheet(false); });
+
+  // ---- Like / share --------------------------------------------------------------
+  var likes = {}; // videoId -> true / false (known like state)
+  function renderLike() {
+    var it = items[current];
+    $('like').classList.toggle('on', !!(it && likes[it.id]));
+  }
+  function loadVideoInfo(it) {
+    if (!it || !window.__ytSubs || !window.__ytSubs.signedIn() || likes.hasOwnProperty(it.id)) { renderLike(); return; }
+    window.__ytSubs.videoInfo(it.id).then(function (info) {
+      if (!likes.hasOwnProperty(it.id)) likes[it.id] = info.likeStatus === 'LIKE';
+      if (!it.channelId && info.channelId && channelById[info.channelId]) {
+        var ch = channelById[info.channelId];
+        it.channelId = ch.id; it.channelName = it.channelName || ch.name; it.avatar = ch.avatar;
+        if (items[current] === it) showInfo(it);
+      }
+      renderLike();
+    }).catch(function () {});
+  }
+  $('like').addEventListener('click', function () {
+    var it = items[current];
+    if (!it) return;
+    if (!window.__ytSubs || !window.__ytSubs.signedIn()) { toast('Sign in to YouTube to like'); return; }
+    var on = !likes[it.id];
+    likes[it.id] = on;
+    renderLike();
+    call('haptic');
+    if (on) popIcon(LIKE);
+    window.__ytSubs.like(it.id, on).then(function () {
+      toast(on ? 'Added to Liked videos' : 'Removed from Liked videos');
+    }).catch(function () {
+      likes[it.id] = !on;
+      renderLike();
+      toast("Couldn't update the like. Try again.");
+    });
+  });
+  $('share').addEventListener('click', function () {
+    var it = items[current];
+    if (!it) return;
+    call('haptic');
+    call('share', it.title || 'YouTube Short', '', 'https://youtube.com/shorts/' + it.id);
+  });
+
   function setMuted(m) {
     muted = m;
     try { localStorage.setItem('__ytUserMuted', m ? '1' : '0'); } catch (e) {}
@@ -422,7 +537,6 @@
     if (p) { if (m) p.yt.mute(); else { p.yt.unMute(); p.yt.setVolume(100); } }
   }
   feed.addEventListener('click', togglePlay);
-  $('play').addEventListener('click', togglePlay);
   $('next').addEventListener('click', function () { goTo(current + 1); });
   $('mute').addEventListener('click', function () { setMuted(!muted); call('haptic'); });
   $('back').addEventListener('click', function () { call('closeShorts'); });

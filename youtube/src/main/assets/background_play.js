@@ -218,6 +218,35 @@
     if (v && !v.paused) ensureSound(v);
   }, 500);
 
+  // ---- Share / copy link -----------------------------------------------------
+  // The WebView has no Web Share API, so YouTube's Share button had nothing to call.
+  // Provide it, backed by Android's share sheet; copy-link falls back to the app too.
+  try {
+    if (!navigator.share && window.YTBridge && YTBridge.share) {
+      Object.defineProperty(Navigator.prototype, 'share', {
+        configurable: true,
+        value: function (data) {
+          data = data || {};
+          return new Promise(function (resolve, reject) {
+            try { YTBridge.share(String(data.title || ''), String(data.text || ''), String(data.url || location.href)); resolve(); }
+            catch (e) { reject(e); }
+          });
+        }
+      });
+      Object.defineProperty(Navigator.prototype, 'canShare', { configurable: true, value: function () { return true; } });
+    }
+  } catch (e) {}
+  try {
+    if (window.YTBridge && YTBridge.copyText) {
+      var clip = navigator.clipboard;
+      var nativeWrite = clip && clip.writeText ? clip.writeText.bind(clip) : null;
+      var viaApp = function (text) { YTBridge.copyText(String(text)); return Promise.resolve(); };
+      var writeText = function (text) { return nativeWrite ? nativeWrite(text).catch(function () { return viaApp(text); }) : viaApp(text); };
+      if (clip) Object.defineProperty(clip, 'writeText', { configurable: true, value: writeText });
+      else Object.defineProperty(Navigator.prototype, 'clipboard', { configurable: true, get: function () { return { writeText: writeText }; } });
+    }
+  } catch (e) {}
+
   // ---- 3. Controls used by the app --------------------------------------
   st.setBackground = function (b) {
     b = !!b;
