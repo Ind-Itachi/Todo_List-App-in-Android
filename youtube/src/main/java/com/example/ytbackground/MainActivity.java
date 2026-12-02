@@ -37,6 +37,7 @@ import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
@@ -125,6 +126,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private String nowTitle = "";
     private boolean nowPlaying;
     private boolean signInInProgress;
+    /** YouTube's player fills the screen inside the page (see player.js). */
+    private boolean pageFullscreen;
     /** The last URL the app asked the WebView to load. */
     @Nullable private String requestedUrl;
     /** Run the subscription reader once the current YouTube page has loaded. */
@@ -159,6 +162,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         // so everything is in place before YouTube's own scripts run.
         injectScript = readAsset("theme.js") + "\n" + readAsset("adblock.js")
                 + "\n" + readAsset("channel_filter.js") + "\n" + readAsset("background_play.js")
+                + "\n" + readAsset("player.js")
                 + "\n" + readAsset("subscriptions.js");
         setupWebView(webView, false);
         setupWebView(shortsWebView, true);
@@ -174,6 +178,9 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             public void handleOnBackPressed() {
                 if (customView != null) {
                     exitFullscreen();
+                } else if (pageFullscreen) {
+                    webView.evaluateJavascript("window.__sgPlayer && __sgPlayer.exit && __sgPlayer.exit()", null);
+                    leavePageFullscreen();
                 } else if (shortsOpen) {
                     closeShorts();
                 } else if (home.isVisible()) {
@@ -652,6 +659,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (!documentStartScriptInstalled) injectScript();
+                leavePageFullscreen(); // a new page: the old player is gone
                 updatePullToRefresh(url);
             }
 
@@ -892,6 +900,48 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
 
+    // ------------------------------------------------------------------ full screen inside the page
+
+    /** player.js enlarged YouTube's player to fill the page: hide the bars, turn the screen. */
+    private void enterPageFullscreen(String orientation) {
+        pageFullscreen = true;
+        WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        c.hide(WindowInsetsCompat.Type.systemBars());
+        c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        findViewById(R.id.topBar).setVisibility(View.GONE);
+        refresh.setEnabled(false);
+        applyOrientation(orientation);
+    }
+
+    private void leavePageFullscreen() {
+        if (!pageFullscreen) return;
+        pageFullscreen = false;
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .show(WindowInsetsCompat.Type.systemBars());
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        updateChrome();
+        updatePullToRefresh(webView.getUrl());
+    }
+
+    private void applyOrientation(String orientation) {
+        String o = orientation == null ? "" : orientation.toLowerCase(Locale.ROOT);
+        if (o.startsWith("portrait")) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        else if (o.startsWith("landscape")) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        else setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); // "auto" / "any": follow the phone
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (shortsOpen || customView != null) return;
+        if (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !pageFullscreen) {
+            // Phone turned sideways while a video plays: full screen, like the YouTube app.
+            webView.evaluateJavascript("window.__sgPlayer && __sgPlayer.enterFromRotation && __sgPlayer.enterFromRotation()", null);
+        } else if (newConfig.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT && pageFullscreen) {
+            webView.evaluateJavascript("window.__sgPlayer && __sgPlayer.exitIfFromRotation && __sgPlayer.exitIfFromRotation()", null);
+        }
+    }
+
     private void exitFullscreen() {
         if (customView == null) return;
         fullscreenContainer.removeView(customView);
@@ -1014,6 +1064,26 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         @JavascriptInterface
         public String allowedHandles() {
             return ChannelStore.allowedHandlesJson(getApplicationContext());
+        }
+
+        /** player.js: the player now fills the page; orientation = landscape / portrait / auto. */
+        @JavascriptInterface
+        public void enterFullscreen(String orientation) {
+            if (fromShorts) return;
+            runOnUiThread(() -> enterPageFullscreen(orientation));
+        }
+
+        @JavascriptInterface
+        public void exitFullscreen() {
+            if (fromShorts) return;
+            runOnUiThread(MainActivity.this::leavePageFullscreen);
+        }
+
+        /** YouTube asked to lock the screen orientation (screen.orientation.lock). */
+        @JavascriptInterface
+        public void lockOrientation(String orientation) {
+            if (fromShorts) return;
+            runOnUiThread(() -> { if (pageFullscreen) applyOrientation(orientation); });
         }
 
         /** True when not signed in: YouTube's home / search are replaced by the app's screens. */
