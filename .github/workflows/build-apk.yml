@@ -21,11 +21,32 @@ jobs:
       - name: Point Gradle at the runner's Android SDK
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      # Sign every build with the same key, so each new APK installs as an update.
+      # The standard Android debug key is created once and kept in GitHub's build cache.
+      - name: Restore signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/satsang-debug.keystore
+          key: satsang-youtube-signing-key-v1
+
+      - name: Create signing key (first build only)
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/satsang-debug.keystore ]; then
+            keytool -genkeypair -keystore ~/.android/satsang-debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10950 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "SATSANG_KEYSTORE=$HOME/.android/satsang-debug.keystore" >> "$GITHUB_ENV"
+          # Public fingerprint of the signing certificate: stays the same from build to build.
+          keytool -list -v -keystore ~/.android/satsang-debug.keystore -storepass android | grep -m1 "SHA256:"
+
       - name: Build debug APK
         run: |
           chmod +x gradlew
           ./gradlew :youtube:assembleDebug --stacktrace
           cp youtube/build/outputs/apk/debug/youtube-debug.apk Satsang-Youtube.apk
+          echo "Built version 1.${GITHUB_RUN_NUMBER} (code ${GITHUB_RUN_NUMBER})"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

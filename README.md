@@ -7,6 +7,12 @@
 A second app in this project that opens **YouTube as a web page** and keeps the
 video playing when the app is minimised or the phone is locked.
 
+## Updates
+Every GitHub build is signed with the same key (kept in GitHub's build cache) and gets a higher
+version number, so a new APK installs **over** the old app as an update: no uninstall, and you stay
+signed in. If the build cache is ever cleared (GitHub removes caches unused for 7 days), the next
+build gets a new key and that one time you'd need to uninstall first.
+
 ## How to run
 1. Open the project in Android Studio.
 2. In the run-configuration dropdown pick **youtube** (the To-Do app is **app**).
