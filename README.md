@@ -36,6 +36,9 @@ build gets a new key and that one time you'd need to uninstall first.
 - **Full-screen player**: full screen now happens inside the page, so YouTube's menus still show; the
   settings button opens a glass panel (speed, captions, quality, loop, More YouTube settings), the CC
   button switches captions directly, and turning the phone sideways while a video plays goes full screen.
+- **Mini player**: drag a playing video down (or press Back) and it shrinks into a glass mini player
+  above the tabs while it keeps playing; browse, scroll, search and open Shorts meanwhile. Tap it (or
+  swipe it up) to open it again; ✕ stops it. A video tapped while browsing opens in the player.
 - **Liquid glass, cinematic dark saffron**: four colours (night ink `#0C0907`, smoked umber `#1E1610`,
   deep saffron `#FF9933`, temple ivory `#F4E8D4`); a slowly drifting saffron light behind frosted-glass
   bars, chips, menus and cards; feed items rise in and react to scrolling; everything presses in when
@@ -65,6 +68,7 @@ build gets a new key and that one time you'd need to uninstall first.
 | `assets/subscriptions.js` | Reads the signed-in user's subscriptions (and recent subscription Shorts) with YouTube's own web API. |
 | `assets/theme.js` | Liquid glass, cinematic dark saffron look and touch / scroll animations for YouTube's pages. |
 | `assets/shorts.html` | The app's Shorts player (subscriptions only, pre-loading, like / share / settings, glass controls). |
+| `PlayerHost`, `MiniGeometry` | Drag-to-minimise gesture, touch pass-through around the mini player, the shrink geometry. |
 | `assets/player.js` | Full screen inside the page, glass player settings (speed / captions / quality / loop), CC button. |
 | `assets/search.html` | The app's Search screen (YouTube search + search inside every subscribed channel). |
 | `assets/channel_filter.js` | Removes other channels' videos from YouTube's data and blocks their pages / videos. |

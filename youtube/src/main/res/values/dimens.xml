@@ -1,0 +1,7 @@
+<resources>
+    <!-- Mini player: 16:9 video on a 64dp-high glass bar, above YouTube's tab bar. -->
+    <dimen name="mini_height">64dp</dimen>
+    <dimen name="mini_video_width">114dp</dimen>
+    <dimen name="mini_margin">8dp</dimen>
+    <dimen name="mini_bottom">58dp</dimen>
+</resources>

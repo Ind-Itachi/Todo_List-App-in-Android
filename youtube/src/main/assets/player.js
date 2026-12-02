@@ -362,6 +362,48 @@
   addStyle();
   document.addEventListener('DOMContentLoaded', addStyle);
 
+  // ---- Mini player support -------------------------------------------------------------
+  // Tell the app where the video is on the page (so a drag on it can shrink it into
+  // the mini player). Sent only when it changes.
+  var lastRect = '';
+  function reportRect() {
+    var r = null;
+    if (/^\/(watch|live\/)/.test(location.pathname) && !fsEl) {
+      var box = document.querySelector('#player-container-id, .player-container, #movie_player, .html5-video-player');
+      if (box) {
+        var b = box.getBoundingClientRect();
+        if (b.width > 0 && b.height > 0 && b.bottom > 0) r = b;
+      }
+    }
+    var key = r ? [r.left, r.top, r.width, r.height].map(Math.round).join(',') : '0';
+    if (key === lastRect) return;
+    lastRect = key;
+    try {
+      if (r) YTBridge.onPlayerRect(r.left, r.top, r.width, r.height);
+      else YTBridge.onPlayerRect(0, 0, 0, 0);
+    } catch (e) {}
+  }
+  setInterval(reportRect, 400);
+  var rectQueued = false;
+  window.addEventListener('scroll', function () {
+    if (rectQueued) return;
+    rectQueued = true;
+    requestAnimationFrame(function () { rectQueued = false; reportRect(); });
+  }, { passive: true });
+
+  // In the browsing view (under the mini player), a tapped video plays in the player.
+  var browseView = false;
+  try { browseView = !!(window.YTBridge && YTBridge.isBrowseView && YTBridge.isBrowseView()); } catch (e) {}
+  if (browseView) {
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href*="/watch?"], a[href^="/live/"]') : null;
+      if (!a) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      try { YTBridge.playVideo(new URL(a.getAttribute('href'), location.href).href); } catch (err) {}
+    }, true);
+  }
+
   // ---- Called by the app --------------------------------------------------------------
   window.__sgPlayer = {
     // Phone turned sideways while a video plays: go full screen, follow the sensor.

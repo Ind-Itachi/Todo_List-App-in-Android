@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -26,11 +28,14 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebBackForwardList;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.TextView;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
@@ -128,6 +133,23 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private boolean signInInProgress;
     /** YouTube's player fills the screen inside the page (see player.js). */
     private boolean pageFullscreen;
+
+    // ---- Mini player: webView (the playing video) shrinks; browseWebView is used meanwhile.
+    private static final int KIND_MAIN = 0, KIND_PANEL = 1, KIND_BROWSE = 2;
+    private static final int MODE_FULL = 0, MODE_MINI = 1, MODE_CLOSED = 2;
+    private int playerMode = MODE_FULL;
+    private PlayerHost playerHost;
+    private BackgroundWebView browseWebView;
+    private SwipeRefreshLayout browseRefresh;
+    private View miniBar;
+    private TextView miniTitle;
+    private ImageButton miniPlay;
+    /** The video's area in the page (CSS pixels), reported by player.js; empty if none. */
+    private final RectF playerRectCss = new RectF();
+    /** The video's area (screen pixels) when the shrinking started. */
+    @Nullable private RectF miniFrom;
+    private float miniProgress;
+    @Nullable private ValueAnimator miniAnim;
     /** The last URL the app asked the WebView to load. */
     @Nullable private String requestedUrl;
     /** Run the subscription reader once the current YouTube page has loaded. */
@@ -164,9 +186,17 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 + "\n" + readAsset("channel_filter.js") + "\n" + readAsset("background_play.js")
                 + "\n" + readAsset("player.js")
                 + "\n" + readAsset("subscriptions.js");
-        setupWebView(webView, false);
-        setupWebView(shortsWebView, true);
+        playerHost = findViewById(R.id.playerHost);
+        browseWebView = findViewById(R.id.browseWebView);
+        browseRefresh = findViewById(R.id.browseRefresh);
+        miniBar = findViewById(R.id.miniBar);
+        miniTitle = findViewById(R.id.miniTitle);
+        miniPlay = findViewById(R.id.miniPlay);
+        setupWebView(webView, KIND_MAIN);
+        setupWebView(shortsWebView, KIND_PANEL);
+        setupWebView(browseWebView, KIND_BROWSE);
         setupPullToRefresh();
+        setupMiniPlayer();
         PlaybackService.setController(this);
 
         home = new HomeScreen(this, findViewById(R.id.root), this);
@@ -186,6 +216,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 } else if (home.isVisible()) {
                     // Keep the app (and any video) alive instead of closing it.
                     if (!home.onBack()) moveTaskToBack(true);
+                } else if (playerMode == MODE_FULL && isWatchUrl(webView.getUrl()) && minimizePlayer()) {
+                    // Back on a video: shrink it into the mini player, like the YouTube app.
+                } else if (playerMode != MODE_FULL) {
+                    if (browseWebView.canGoBack()) browseWebView.goBack();
+                    else moveTaskToBack(true);
                 } else if (webView.canGoBack()) {
                     webView.goBack();
                 } else if (isSignedIn()) {
@@ -228,6 +263,11 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     private void showHome() {
         if (customView != null) exitFullscreen();
         updateChrome();
+        if (isSignedIn() && playerMode != MODE_FULL) {
+            // A video is in the mini player: go home in the browsing view, keep the video.
+            browseWebView.loadUrl(YOUTUBE_HOME);
+            return;
+        }
         if (isSignedIn()) {
             home.hide();
             String current = webView.getUrl();
@@ -275,18 +315,27 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     // ------------------------------------------------------------------ pull to refresh
 
     private void setupPullToRefresh() {
-        refresh.setColorSchemeResources(R.color.deep_saffron);
-        refresh.setProgressBackgroundColorSchemeResource(R.color.smoked_umber);
-        refresh.setOnRefreshListener(() -> {
-            webView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            webView.reload();
-            mainHandler.postDelayed(() -> refresh.setRefreshing(false), 6000);
+        setupPullToRefresh(refresh, webView);
+        setupPullToRefresh(browseRefresh, browseWebView);
+    }
+
+    private void setupPullToRefresh(SwipeRefreshLayout layout, WebView view) {
+        layout.setColorSchemeResources(R.color.deep_saffron);
+        layout.setProgressBackgroundColorSchemeResource(R.color.smoked_umber);
+        layout.setOnRefreshListener(() -> {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            view.reload();
+            mainHandler.postDelayed(() -> layout.setRefreshing(false), 6000);
         });
-        refresh.setEnabled(false);
+        layout.setEnabled(false);
     }
 
     /** Pull-to-refresh only on feed-like pages (not while watching, where it would get in the way). */
     private void updatePullToRefresh(@Nullable String url) {
+        updatePullToRefresh(refresh, url);
+    }
+
+    private void updatePullToRefresh(SwipeRefreshLayout layout, @Nullable String url) {
         boolean on = false;
         if (url != null && isYouTubeUrl(url)) {
             String path = Uri.parse(url).getPath();
@@ -295,17 +344,21 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                     || path.startsWith("/channel/") || path.startsWith("/c/") || path.startsWith("/user/")
                     || path.startsWith("/results") || path.startsWith("/playlist");
         }
-        refresh.setEnabled(on);
+        layout.setEnabled(on && !pageFullscreen);
     }
 
     // ------------------------------------------------------------------ Shorts player
 
     /** Opens the app's Shorts player, starting at {@code startId} (or the newest Shorts). */
     private void openShorts(@Nullable String startId, boolean fromYouTubeShortsPage) {
+        openShorts(startId, fromYouTubeShortsPage, webView);
+    }
+
+    private void openShorts(@Nullable String startId, boolean fromYouTubeShortsPage, WebView from) {
         if (fromYouTubeShortsPage) {
             // Leave YouTube's own Shorts page behind.
-            if (webView.canGoBack()) webView.goBack();
-            else showHome();
+            if (from.canGoBack()) from.goBack();
+            else if (from == webView) showHome();
         } else if (nowPlaying && !shortsOpen) {
             pause();
         }
@@ -317,8 +370,8 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     }
 
     /** Opens the app's Search screen (searches every subscribed channel). */
-    private void openSearch(@Nullable String query, boolean fromYouTubeResultsPage) {
-        if (fromYouTubeResultsPage && webView.canGoBack()) webView.goBack(); // leave YouTube's results page
+    private void openSearch(@Nullable String query, boolean fromYouTubeResultsPage, WebView from) {
+        if (fromYouTubeResultsPage && from.canGoBack()) from.goBack(); // leave YouTube's results page
         String q = query == null ? "" : query.trim();
         String html = readAsset("search.html")
                 .replace("/*__SUBSCRIPTIONS_JS__*/", readAsset("subscriptions.js"))
@@ -554,6 +607,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         webView.onResume();
         webView.resumeTimers();
         shortsWebView.onResume();
+        browseWebView.onResume();
         setPageBackground(false);
         if (home != null && isSignedIn() && !signInInProgress
                 && System.currentTimeMillis() - ChannelStore.lastSync(this) > AUTO_SYNC_INTERVAL_MS) {
@@ -590,13 +644,18 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             shortsWebView.stopLoading();
             shortsWebView.destroy();
         }
+        if (browseWebView != null) {
+            browseWebView.stopLoading();
+            browseWebView.destroy();
+        }
         super.onDestroy();
     }
 
     // ------------------------------------------------------------------ WebView setup
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void setupWebView(WebView webView, boolean shorts) {
+    private void setupWebView(WebView webView, int kind) {
+        boolean shorts = kind == KIND_PANEL;
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -627,7 +686,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         }
 
         webView.setBackgroundColor(ContextCompat.getColor(this, R.color.night_ink));
-        webView.addJavascriptInterface(new JsBridge(shorts), "YTBridge");
+        webView.addJavascriptInterface(new JsBridge(kind, webView), "YTBridge");
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, injectScript,
@@ -637,6 +696,10 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
 
         if (shorts) {
             setupShortsClients(webView);
+            return;
+        }
+        if (kind == KIND_BROWSE) {
+            setupBrowseClients(webView);
             return;
         }
 
@@ -660,13 +723,15 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 super.onPageStarted(view, url, favicon);
                 if (!documentStartScriptInstalled) injectScript();
                 leavePageFullscreen(); // a new page: the old player is gone
-                updatePullToRefresh(url);
+                playerRectCss.setEmpty();
+                updatePullToRefresh(refresh, url);
             }
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 super.doUpdateVisitedHistory(view, url, isReload);
-                updatePullToRefresh(url); // also YouTube's in-page navigations
+                updatePullToRefresh(refresh, url); // also YouTube's in-page navigations
+                if (!isWatchUrl(url)) playerRectCss.setEmpty();
             }
 
             @Override
@@ -720,6 +785,281 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             }
         });
+    }
+
+    /** The view used for browsing while a video plays in the mini player. */
+    private void setupBrowseClients(WebView view) {
+        view.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (isWatchUrl(uri.toString())) {
+                    playInPlayer(uri.toString());
+                    return true;
+                }
+                return handleNavigation(uri);
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                if (isAdRequest(request.getUrl())) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(v, request);
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(v, url, isReload);
+                updatePullToRefresh(browseRefresh, url);
+                if (isWatchUrl(url)) {
+                    // A video opened while browsing: play it in the player instead.
+                    if (v.canGoBack()) v.goBack();
+                    playInPlayer(url);
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                super.onPageFinished(v, url);
+                if (url != null && url.startsWith("https")) v.evaluateJavascript(injectScript, null);
+                browseRefresh.setRefreshing(false);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                recreate();
+                return true;
+            }
+        });
+        view.setWebChromeClient(new WebChromeClient() {
+            @Nullable
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ mini player
+
+    private static boolean isWatchUrl(@Nullable String url) {
+        if (url == null || !isYouTubeUrl(url)) return false;
+        String path = Uri.parse(url).getPath();
+        return path != null && (path.startsWith("/watch") || path.startsWith("/live/"));
+    }
+
+    private void setupMiniPlayer() {
+        playerHost.setListener(new PlayerHost.Listener() {
+            @Nullable
+            @Override
+            public RectF videoArea() {
+                return playerMode == MODE_FULL && canMinimize() ? videoAreaPx() : null;
+            }
+
+            @Override
+            public void onDragStart() {
+                beginMinimize();
+            }
+
+            @Override
+            public void onDrag(float dy) {
+                if (miniFrom == null) return;
+                applyMini(Math.min(1f, dy / (playerHost.getHeight() * 0.55f)));
+            }
+
+            @Override
+            public void onDragEnd(float dy, float velocityY) {
+                if (miniFrom == null) return;
+                if (miniProgress > 0.3f || velocityY > 1500) finishMinimize();
+                else animateMini(0f, () -> {
+                    browseRefresh.setVisibility(View.INVISIBLE);
+                    playerMode = MODE_FULL;
+                });
+            }
+
+            @Override
+            public void onMiniTap() {
+                expandPlayer();
+            }
+        });
+        miniBar.setOnClickListener(v -> expandPlayer());
+        miniPlay.setOnClickListener(v -> togglePlayback());
+        findViewById(R.id.miniClose).setOnClickListener(v -> closeMiniPlayer());
+        playerHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (playerMode == MODE_MINI && (r - l != or - ol || b - t != ob - ot)) {
+                v.post(() -> { applyMini(1f); playerHost.setMiniRect(miniVideoRect()); });
+            }
+        });
+    }
+
+    private boolean canMinimize() {
+        return isSignedIn() && isWatchUrl(webView.getUrl()) && !pageFullscreen && customView == null
+                && !shortsOpen && !playerRectCss.isEmpty();
+    }
+
+    /** The video's area on screen, in playerHost pixels. */
+    @Nullable
+    private RectF videoAreaPx() {
+        if (playerRectCss.isEmpty()) return null;
+        float d = getResources().getDisplayMetrics().density;
+        return new RectF(playerRectCss.left * d, playerRectCss.top * d, playerRectCss.right * d, playerRectCss.bottom * d);
+    }
+
+    /** Where the small video sits in the mini player (playerHost pixels). */
+    private Rect miniVideoRect() {
+        int h = getResources().getDimensionPixelSize(R.dimen.mini_height);
+        int w = getResources().getDimensionPixelSize(R.dimen.mini_video_width);
+        int m = getResources().getDimensionPixelSize(R.dimen.mini_margin);
+        int b = getResources().getDimensionPixelSize(R.dimen.mini_bottom);
+        int top = playerHost.getHeight() - b - h;
+        return new Rect(m, top, m + w, top + h);
+    }
+
+    /** 0 = full size, 1 = mini player; anything between while dragging / animating. */
+    private void applyMini(float p) {
+        miniProgress = p;
+        RectF from = miniFrom;
+        if (from == null || from.width() <= 0) return;
+        Rect to = miniVideoRect();
+        MiniGeometry g = MiniGeometry.at(new float[]{from.left, from.top, from.width(), from.height()},
+                new float[]{to.left, to.top, to.width(), to.height()}, p, playerHost.getWidth(), playerHost.getHeight());
+        refresh.setPivotX(0f);
+        refresh.setPivotY(0f);
+        refresh.setScaleX(g.scale);
+        refresh.setScaleY(g.scale);
+        refresh.setTranslationX(g.translateX);
+        refresh.setTranslationY(g.translateY);
+        playerHost.setClipBounds(p <= 0f ? null : new Rect(g.clipLeft, g.clipTop, g.clipRight, g.clipBottom));
+        browseRefresh.setVisibility(View.VISIBLE);
+        browseRefresh.setAlpha(Math.min(1f, p * 1.5f));
+        miniBar.setVisibility(p > 0.05f ? View.VISIBLE : View.GONE);
+        miniBar.setAlpha(Math.max(0f, (p - 0.55f) / 0.45f));
+        if (p > 0f) progressBar.setVisibility(View.GONE);
+    }
+
+    private void animateMini(float to, @Nullable Runnable end) {
+        if (miniAnim != null) miniAnim.cancel();
+        miniAnim = ValueAnimator.ofFloat(miniProgress, to);
+        miniAnim.setDuration((long) (120 + 260 * Math.abs(to - miniProgress)));
+        miniAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+        miniAnim.addUpdateListener(a -> applyMini((float) a.getAnimatedValue()));
+        miniAnim.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (!cancelled && end != null) end.run();
+            }
+        });
+        miniAnim.start();
+    }
+
+    /** Get the browsing view ready (the page before the video) as the player starts to shrink. */
+    private void beginMinimize() {
+        miniFrom = videoAreaPx();
+        playerHost.setMiniRect(null);
+        String current = browseWebView.getUrl();
+        if (current == null || current.equals("about:blank")) {
+            String back = previousPageUrl();
+            browseWebView.loadUrl(back != null ? back : YOUTUBE_HOME);
+        }
+        updateMiniBar();
+        browseRefresh.setVisibility(View.VISIBLE);
+        browseRefresh.setAlpha(0f);
+    }
+
+    private void finishMinimize() {
+        playerMode = MODE_MINI;
+        animateMini(1f, () -> playerHost.setMiniRect(miniVideoRect()));
+    }
+
+    /** @return false if there is no video to minimise. */
+    private boolean minimizePlayer() {
+        if (!canMinimize()) return false;
+        beginMinimize();
+        if (miniFrom == null) return false;
+        finishMinimize();
+        return true;
+    }
+
+    private void expandPlayer() {
+        if (playerMode != MODE_MINI) return;
+        playerHost.setMiniRect(null);
+        playerMode = MODE_FULL;
+        animateMini(0f, () -> {
+            browseRefresh.setVisibility(View.INVISIBLE);
+            miniBar.setVisibility(View.GONE);
+        });
+    }
+
+    /** ✕ on the mini player: stop the video, keep browsing. */
+    private void closeMiniPlayer() {
+        if (playerMode != MODE_MINI) return;
+        control("pause()");
+        PlaybackService.stop();
+        nowPlaying = false;
+        playerHost.setMiniRect(null);
+        playerMode = MODE_CLOSED;
+        miniBar.animate().alpha(0f).translationY(miniBar.getHeight() * 0.5f).setDuration(200)
+                .withEndAction(() -> { miniBar.setVisibility(View.GONE); miniBar.setTranslationY(0f); });
+        playerHost.animate().alpha(0f).setDuration(200).withEndAction(() -> {
+            playerHost.setVisibility(View.INVISIBLE);
+            playerHost.setAlpha(1f);
+        });
+    }
+
+    /** A video chosen while browsing (or on the Search screen): play it in the player, full size. */
+    private void playInPlayer(String url) {
+        if (shortsOpen) closeShorts();
+        PlaybackService.stop();
+        nowTitle = "";
+        webView.loadUrl(url);
+        playerRectCss.setEmpty();
+        if (playerMode == MODE_MINI) {
+            expandPlayer();
+        } else if (playerMode == MODE_CLOSED) {
+            miniProgress = 0f;
+            refresh.setScaleX(1f);
+            refresh.setScaleY(1f);
+            refresh.setTranslationX(0f);
+            refresh.setTranslationY(0f);
+            playerHost.setClipBounds(null);
+            playerHost.setVisibility(View.VISIBLE);
+            playerHost.setAlpha(0f);
+            playerHost.setTranslationY(playerHost.getHeight() * 0.15f);
+            playerHost.animate().alpha(1f).translationY(0f).setDuration(260)
+                    .setInterpolator(new DecelerateInterpolator(2f))
+                    .withEndAction(() -> browseRefresh.setVisibility(View.INVISIBLE));
+            playerMode = MODE_FULL;
+        }
+    }
+
+    /** The YouTube page the user was on before the video (for browsing under the mini player). */
+    @Nullable
+    private String previousPageUrl() {
+        WebBackForwardList list = webView.copyBackForwardList();
+        for (int i = list.getCurrentIndex() - 1; i >= 0; i--) {
+            String u = list.getItemAtIndex(i).getUrl();
+            if (u != null && isYouTubeUrl(u) && !isWatchUrl(u) && !u.contains("/satsang-")) return u;
+        }
+        return null;
+    }
+
+    private void updateMiniBar() {
+        miniTitle.setText(nowTitle);
+        miniPlay.setImageResource(nowPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
+        miniPlay.setContentDescription(getString(nowPlaying ? R.string.action_pause : R.string.action_play));
+    }
+
+    /** The view used for YouTube's pages right now (the browsing view under the mini player). */
+    private WebView browserView() {
+        return playerMode == MODE_FULL ? webView : browseWebView;
     }
 
     /** The Shorts player page: stays on its own page; links go to the main view. */
@@ -933,7 +1273,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
     @Override
     public void onConfigurationChanged(@NonNull android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (shortsOpen || customView != null) return;
+        if (shortsOpen || customView != null || playerMode != MODE_FULL) return;
         if (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !pageFullscreen) {
             // Phone turned sideways while a video plays: full screen, like the YouTube app.
             webView.evaluateJavascript("window.__sgPlayer && __sgPlayer.enterFromRotation && __sgPlayer.enterFromRotation()", null);
@@ -1024,18 +1364,53 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
 
     /** Receives playback updates from background_play.js (called on a background thread). */
     private class JsBridge {
-        /** True for the bridge in the Shorts player view. */
+        /** True for the bridge in the panel (Shorts player / Search screen). */
         private final boolean fromShorts;
+        /** True for the browsing view under the mini player. */
+        private final boolean fromBrowse;
+        private final WebView owner;
 
-        JsBridge(boolean fromShorts) {
-            this.fromShorts = fromShorts;
+        JsBridge(int kind, WebView owner) {
+            this.fromShorts = kind == KIND_PANEL;
+            this.fromBrowse = kind == KIND_BROWSE;
+            this.owner = owner;
+        }
+
+        /** player.js: is this the browsing view (videos go to the player)? */
+        @JavascriptInterface
+        public boolean isBrowseView() {
+            return fromBrowse;
+        }
+
+        /** A video tapped in the browsing view. */
+        @JavascriptInterface
+        public void playVideo(String url) {
+            if (url == null) return;
+            runOnUiThread(() -> playInPlayer(url));
+        }
+
+        /** player.js: where the video is on the page (CSS pixels), or 0s when there is none. */
+        @JavascriptInterface
+        public void onPlayerRect(float left, float top, float width, float height) {
+            if (fromShorts || fromBrowse) return;
+            runOnUiThread(() -> {
+                if (width <= 0 || height <= 0) {
+                    if (playerMode == MODE_FULL) playerRectCss.setEmpty();
+                    return;
+                }
+                playerRectCss.set(left, top, left + width, top + height);
+                if (playerMode == MODE_MINI && miniAnim != null && !miniAnim.isRunning()) {
+                    miniFrom = videoAreaPx();
+                    applyMini(1f);
+                }
+            });
         }
 
         @JavascriptInterface
         public void onState(boolean playing, double positionSec, double durationSec,
                             String title, String videoId) {
-            // Ignore the page behind the Shorts player (and Shorts once closed).
-            if (fromShorts != shortsOpen) return;
+            // Ignore the page behind the Shorts player (and Shorts once closed) and the browsing view.
+            if (fromBrowse || fromShorts != shortsOpen) return;
             final long pos = (long) (positionSec * 1000);
             final long dur = (long) (durationSec * 1000);
             final String t = title == null ? "" : title;
@@ -1045,6 +1420,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
                 nowTitle = t;
                 nowPlaying = playing;
                 home.setNowPlaying(nowTitle, nowPlaying);
+                if (!fromShorts) updateMiniBar();
             });
         }
 
@@ -1057,7 +1433,10 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         /** The block screen's "Go to Home" button, or YouTube's home page when not signed in. */
         @JavascriptInterface
         public void goHome() {
-            runOnUiThread(MainActivity.this::showHome);
+            runOnUiThread(() -> {
+                if (fromBrowse) browseWebView.loadUrl(YOUTUBE_HOME);
+                else showHome();
+            });
         }
 
         /** "@handles" of the allowed channels (read by channel_filter.js's on-screen check). */
@@ -1069,20 +1448,20 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         /** player.js: the player now fills the page; orientation = landscape / portrait / auto. */
         @JavascriptInterface
         public void enterFullscreen(String orientation) {
-            if (fromShorts) return;
+            if (fromShorts || fromBrowse) return;
             runOnUiThread(() -> enterPageFullscreen(orientation));
         }
 
         @JavascriptInterface
         public void exitFullscreen() {
-            if (fromShorts) return;
+            if (fromShorts || fromBrowse) return;
             runOnUiThread(MainActivity.this::leavePageFullscreen);
         }
 
         /** YouTube asked to lock the screen orientation (screen.orientation.lock). */
         @JavascriptInterface
         public void lockOrientation(String orientation) {
-            if (fromShorts) return;
+            if (fromShorts || fromBrowse) return;
             runOnUiThread(() -> { if (pageFullscreen) applyOrientation(orientation); });
         }
 
@@ -1118,7 +1497,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         @JavascriptInterface
         public void openShorts(String startId, boolean fromYouTubeShortsPage) {
             if (fromShorts) return;
-            runOnUiThread(() -> MainActivity.this.openShorts(startId, fromYouTubeShortsPage));
+            runOnUiThread(() -> MainActivity.this.openShorts(startId, fromYouTubeShortsPage, owner));
         }
 
         @JavascriptInterface
@@ -1134,7 +1513,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
         /** YouTube's search box (signed in), or the app's Search screen. */
         @JavascriptInterface
         public void openSearch(String query, boolean fromYouTubeResultsPage) {
-            runOnUiThread(() -> MainActivity.this.openSearch(query, fromYouTubeResultsPage && !fromShorts));
+            runOnUiThread(() -> MainActivity.this.openSearch(query, fromYouTubeResultsPage && !fromShorts, owner));
         }
 
         /** A video picked on the Search screen: play it in YouTube's page. */
@@ -1144,7 +1523,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             runOnUiThread(() -> {
                 MainActivity.this.closeShorts();
                 showBrowser();
-                webView.loadUrl("https://m.youtube.com/watch?v=" + videoId);
+                playInPlayer("https://m.youtube.com/watch?v=" + videoId);
             });
         }
 
@@ -1192,7 +1571,7 @@ public class MainActivity extends AppCompatActivity implements PlayerController,
             if (channelId == null || !channelId.matches("UC[\\w-]{22}")) return;
             runOnUiThread(() -> {
                 MainActivity.this.closeShorts();
-                webView.loadUrl("https://m.youtube.com/channel/" + channelId);
+                browserView().loadUrl("https://m.youtube.com/channel/" + channelId);
             });
         }
 
